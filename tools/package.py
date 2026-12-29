@@ -96,7 +96,7 @@ def notices(folder: Path):
 
 def excluded_component(path):
     return any(part in str(path).lower() for part in (
-        "virtualkeyboard", "qt6pdf", "qtpdf.framework", "qpdf.", "libqpdf."))
+        "virtualkeyboard", "qt6pdf", "qtpdf", "qpdf.", "libqpdf."))
 
 
 def verify(folder: Path):

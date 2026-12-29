@@ -29,8 +29,16 @@ a = Analysis(
     noarchive=False,
 )
 # Qt's automatic plugin discovery includes unused readers and input methods.
-a.binaries = [e for e in a.binaries if not excluded_component(e[0])]
-a.datas = [e for e in a.datas if not excluded_component(e[0])]
+def allowed(entry):
+    name, source, kind = entry
+    # macOS also adds bare-name aliases pointing into each collected framework.
+    return not excluded_component(name) and not (
+        kind == "SYMLINK" and excluded_component(source)
+    )
+
+
+a.binaries = list(filter(allowed, a.binaries))
+a.datas = list(filter(allowed, a.datas))
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, [], exclude_binaries=True, name=app,
