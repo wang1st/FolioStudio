@@ -1,0 +1,26 @@
+{
+  "rules": [
+    {"from": "了生脱死", "pinyin": "liǎo shēng tuō sǐ"},
+    {"from": "明了", "pinyin": "míng liǎo"},
+    {"from": "未了", "pinyin": "wèi liǎo"},
+    {"from": "了然", "pinyin": "liǎo rán"},
+    {"from": "了知", "pinyin": "liǎo zhī"},
+    {"from": "了义", "pinyin": "liǎo yì"},
+    {"from": "了达", "pinyin": "liǎo dá"},
+    {"from": "了悟", "pinyin": "liǎo wù"},
+    {"from": "了却", "pinyin": "liǎo què"},
+    {"from": "了脱", "pinyin": "liǎo tuō"},
+    {"from": "了无", "pinyin": "liǎo wú"},
+    {"from": "不了了之", "pinyin": "bù liǎo liǎo zhī"},
+    {"from": "不了义", "pinyin": "bù liǎo yì"},
+    {"from": "一了百了", "pinyin": "yī liǎo bǎi liǎo"},
+    {"from": "为了", "pinyin": "wèi le"},
+    {"from": "因为", "pinyin": "yīn wèi"},
+    {"from": "重复", "pinyin": "chóng fù"},
+    {"from": "重要", "pinyin": "zhòng yào"},
+    {"from": "音乐", "pinyin": "yīn yuè"},
+    {"from": "快乐", "pinyin": "kuài lè"},
+    {"from": "显著", "pinyin": "xiǎn zhù"},
+    {"from": "著作", "pinyin": "zhù zuò"}
+  ]
+}

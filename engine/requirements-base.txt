@@ -1,0 +1,4 @@
+# CLI build, pron, assemble, tag, cover, status and the CPU-only regression suite.
+numpy>=1.26,<3
+soundfile>=0.13,<1
+Pillow>=10.3,<14

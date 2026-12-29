@@ -1,0 +1,29 @@
+{
+  "id": "mowan",
+  "name": "墨晚",
+  "gender": "女",
+  "description": "沉静醇厚，适合人物传记与长篇小说",
+  "source": "synthetic",
+  "seed": 16712,
+  "design": "女中音，成熟女性，嗓音中性偏低，语速慢，录音棚，舒缓自然，平静克制，标准普通话，讲述纪实故事",
+  "engine": "VoxCPM2",
+  "sdk": "2.0.3",
+  "sample_rate": 48000,
+  "seconds": 11.04,
+  "sha256": "fe1a74a11da486bf51ecbe1e0869feabe5a3e198abf90bf1df0d574dc4a7e25c",
+  "f0_hz": 191.04,
+  "f0_10_90_hz": [
+    156.16,
+    240.97
+  ],
+  "peak_dbfs": -1.72,
+  "rms_dbfs": -18.07,
+  "clipped": 0,
+  "lead_ms": 40,
+  "tail_ms": 250,
+  "longest_pause_ms": 830,
+  "asr_check": {
+    "engine": "faster-whisper large-v3",
+    "characters_match": true
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "id": "yuanshan",
+  "name": "远山",
+  "gender": "男",
+  "description": "浑厚沉稳，适合历史与纪实旁白",
+  "source": "synthetic",
+  "seed": 73821,
+  "design": "中年男性，低沉浑厚的男中音，纪录片旁白，标准普通话，语速舒缓，语气沉稳自然，录音棚干声",
+  "engine": "VoxCPM2",
+  "sdk": "2.0.3",
+  "sample_rate": 48000,
+  "seconds": 9.28,
+  "sha256": "79ea08f79d5280219fbb7c3d451b6c5215b6bd89848e6a6518b925dce12d07bd",
+  "f0_hz": 102.08,
+  "f0_10_90_hz": [
+    61.4,
+    153.83
+  ],
+  "peak_dbfs": -1.72,
+  "rms_dbfs": -21.16,
+  "clipped": 0,
+  "lead_ms": 320,
+  "tail_ms": 360,
+  "longest_pause_ms": 670,
+  "asr_check": {
+    "engine": "faster-whisper large-v3",
+    "characters_match": true
+  }
+}

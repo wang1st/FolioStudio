@@ -1,0 +1,29 @@
+{
+  "id": "qinghe",
+  "name": "清禾",
+  "gender": "女",
+  "description": "温柔自然，细腻讲述散文与故事",
+  "source": "synthetic",
+  "seed": 14902,
+  "design": "青年女性，嗓音温柔清澈，娓娓道来，标准普通话，语速适中，有声书旁白，录音棚干声",
+  "engine": "VoxCPM2",
+  "sdk": "2.0.3",
+  "sample_rate": 48000,
+  "seconds": 8.96,
+  "sha256": "216a6655a7df4f56a48b905a24b6c40b99ba9c1002eb0e22b5027693263743df",
+  "f0_hz": 260.21,
+  "f0_10_90_hz": [
+    208.21,
+    314.86
+  ],
+  "peak_dbfs": -1.72,
+  "rms_dbfs": -17.98,
+  "clipped": 0,
+  "lead_ms": 280,
+  "tail_ms": 310,
+  "longest_pause_ms": 860,
+  "asr_check": {
+    "engine": "faster-whisper large-v3",
+    "characters_match": true
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "id": "linxi",
+  "name": "林溪",
+  "gender": "男",
+  "description": "清朗利落，适合科普与知识讲解",
+  "source": "synthetic",
+  "seed": 42963,
+  "design": "青年男性，清亮有活力的男声，标准普通话，清晰利落，语速中等偏快，自然讲解科学知识，录音棚干声",
+  "engine": "VoxCPM2",
+  "sdk": "2.0.3",
+  "sample_rate": 48000,
+  "seconds": 7.04,
+  "sha256": "429afa86d1ab6f386e2b5d4eeb083762e3d4395c50949735eeb5bf402f99a4d3",
+  "f0_hz": 141.88,
+  "f0_10_90_hz": [
+    89.18,
+    219.57
+  ],
+  "peak_dbfs": -1.72,
+  "rms_dbfs": -14.35,
+  "clipped": 0,
+  "lead_ms": 40,
+  "tail_ms": 260,
+  "longest_pause_ms": 230,
+  "asr_check": {
+    "engine": "faster-whisper large-v3",
+    "characters_match": true
+  }
+}
