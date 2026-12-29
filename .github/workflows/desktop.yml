@@ -6,6 +6,12 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        required: false
+        default: false
+        description: Publish this verified version from main to GitHub Releases
 
 permissions:
   contents: read
@@ -76,7 +82,10 @@ jobs:
 
   release:
     needs: [build, engine]
-    if: github.repository == 'wang1st/FolioStudio' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      github.repository == 'wang1st/FolioStudio' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish))
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     permissions:
@@ -99,4 +108,24 @@ jobs:
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes FolioStudio-*.zip FolioStudio-*.tar.gz FolioStudio-*.sha256
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages=(FolioStudio-*-windows-x86_64.zip)
+          test "${#packages[@]}" = 1
+          version=${packages[0]#FolioStudio-}
+          version=${version%-windows-x86_64.zip}
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          for platform in windows-x86_64.zip linux-x86_64.tar.gz macos-arm64.tar.gz macos-x86_64.tar.gz; do
+            test -s "FolioStudio-$version-$platform.sha256"
+          done
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$tag" = "$GITHUB_REF_NAME"
+            options=(--verify-tag)
+          else
+            options=(--target "$GITHUB_SHA")
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" "${options[@]}" --title "Folio Studio $version" \
+            --notes '中文有声书桌面制作台。请下载对应平台的归档，核对 SHA-256 并完整解压。含四条合成参考声线和离线多音字审计。实际合成需另配 VoxCPM2、离线语音识别模型及 FFmpeg。应用未签名或公证。详见仓库 README。' \
+            FolioStudio-*.zip FolioStudio-*.tar.gz FolioStudio-*.sha256

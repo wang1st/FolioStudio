@@ -36,4 +36,4 @@ python -B tools/package.py
 - 输入清单只选择应用代码、两个图标、引擎脚本和两份词典，以及通过文件摘要校验的四套合成声线。手稿、项目、成品和个人偏好均留在用户数据目录。
 - 解压后重新比较数据文件摘要，核对声线目录和额外媒体文件，拒绝指向包外的符号链接。随后在新的临时 `FOLIO_HOME` 下设置 `QT_QPA_PLATFORM=offscreen`，运行解压出的桌面程序 `--self-test`。失败时不会发布该次构建。
 - 离线检查无法覆盖硬件声卡、系统证书、显卡驱动和整书推理。发布前仍应在目标机器试播一条声音并检查实际输出。
-- [GitHub Actions 运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)分别构建 Windows、Linux、Apple Silicon 和 Intel Mac。普通分支推送、拉取请求和手工触发仅上传构建产物。仅在 wang1st/FolioStudio 仓库推送 v 前缀标签且所有构建成功后，发布任务才使用写权限创建 GitHub Release。
+- [GitHub Actions 运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)分别构建 Windows、Linux、Apple Silicon 和 Intel Mac。分支推送、拉取请求和默认的手工构建仅上传构建产物。在 wang1st/FolioStudio 推送版本标签，或在 main 分支手动运行并选择 Publish 后，所有检查和四个平台构建均通过才会发布。版本号从归档文件名提取。
