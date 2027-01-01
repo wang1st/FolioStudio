@@ -131,8 +131,9 @@ def verify(folder: Path):
             raise RuntimeError(f"Damaged runtime bootstrap: {target}")
         if target.parent.name == "tools":
             result = subprocess.check_output([str(folder / target), "--version"], timeout=15)
-            if not result.startswith(b"uv 0.9.18 "):
-                raise RuntimeError("Cannot run bundled uv")
+            # Some builds omit the optional commit and build date.
+            if result.split()[:2] != [b"uv", metadata.version("uv").encode("ascii")]:
+                raise RuntimeError(f"Unexpected uv version: {result[:100]!r}")
     for name in ("requirements.txt", "requirements-base.txt"):
         if digest(folder / "engine" / name) != digest(ROOT / "engine" / name):
             raise RuntimeError("Damaged engine requirements")
