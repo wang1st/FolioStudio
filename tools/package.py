@@ -81,7 +81,10 @@ def notices(folder: Path):
     for name in ("README.md", "requirements.txt", "requirements-base.txt"):
         shutil.copy2(ROOT / "engine" / name, folder / "engine")
     (folder / "docs").mkdir()
-    for name in ("packaging.md", "voices.md", "workspace.png", "voices.png"):
+    for name in (
+        "packaging.md", "voices.md", "cover.svg", "workspace.png", "readings.png",
+        "voices.png", *(f"{slug}.svg" for slug in AUDIO),
+    ):
         shutil.copy2(ROOT / "docs" / name, folder / "docs")
     if (ROOT / "LICENSE").is_file():
         shutil.copy2(ROOT / "LICENSE", folder)

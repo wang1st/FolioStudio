@@ -1,0 +1,30 @@
+#!/bin/sh
+# Git checks the staged tree. CI passes a commit, including real merges.
+set -eu
+if [ "$#" -eq 0 ]; then
+    tree=$(git write-tree)
+    parent=HEAD
+    label='本次提交'
+else
+    tree=$1
+    parent=$1^1
+    label=$1
+fi
+
+if ! git grep -Iq '[^[:space:]]' "$tree" -- README.md; then
+    echo "$label 缺少有效的根目录 README.md，请保留非空的文本文档。" >&2
+    exit 1
+fi
+
+# Compare blobs so a permission change cannot masquerade as an edit.
+if before=$(git rev-parse --verify -q "$parent:README.md"); then
+    after=$(git rev-parse --verify "$tree:README.md")
+    git diff --quiet --no-ext-diff --no-textconv --ignore-all-space --ignore-blank-lines \
+        "$before" "$after" || {
+        status=$?
+        [ "$status" -eq 1 ] && exit 0
+        exit "$status"
+    }
+    echo "$label 请在根目录 README.md 同步说明本次改动，再执行 git add README.md。" >&2
+    exit 1
+fi

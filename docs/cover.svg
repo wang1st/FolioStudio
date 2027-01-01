@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="360" viewBox="0 0 1440 360" role="img" aria-labelledby="name description">
+  <title id="name">Folio Studio · 中文有声书桌面制作台</title>
+  <desc id="description">《潮汐来信》里的灯塔照向远方，海浪延伸成一段声音的波形。</desc>
+  <defs>
+    <linearGradient id="sky" x2="0.88" y2="0.55">
+      <stop stop-color="#0b1c28"/>
+      <stop offset=".48" stop-color="#153443"/>
+      <stop offset=".76" stop-color="#376f78"/>
+      <stop offset="1" stop-color="#85b5a6"/>
+    </linearGradient>
+    <linearGradient id="shade">
+      <stop stop-color="#0c202a"/>
+      <stop offset=".4" stop-color="#0c202a" stop-opacity=".85"/>
+      <stop offset=".7" stop-color="#0c202a" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sunset" x2="0" y2="1">
+      <stop stop-color="#ffeac1"/><stop offset="1" stop-color="#ffac78"/>
+    </linearGradient>
+    <linearGradient id="bay" x2="0" y2="1">
+      <stop stop-color="#54a39d"/><stop offset="1" stop-color="#103947"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#ffebae" stop-opacity="0"/><stop offset="1" stop-color="#fff3c0" stop-opacity=".82"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#ffd59b" stop-opacity=".87"/><stop offset="1" stop-color="#ffddab" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sound">
+      <stop stop-color="#78dfc3" stop-opacity=".25"/><stop offset=".54" stop-color="#78dfc3"/>
+      <stop offset="1" stop-color="#9adac2" stop-opacity=".2"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="1440" height="360" rx="28"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <path d="M0 0h1440v360H0z" fill="url(#sky)"/>
+    <circle cx="1018" cy="198" r="284" fill="url(#glow)" opacity=".72"/>
+    <circle cx="1018" cy="183" r="74" fill="url(#sunset)"/>
+    <g fill="#e1fff5">
+      <circle cx="82" cy="54" r="1.5"/><circle cx="415" cy="32" r="1.4"/>
+      <circle cx="695" cy="123" r="1.8"/><circle cx="574" cy="78" r="1.2"/>
+      <circle cx="796" cy="36" r="1.2"/><circle cx="1396" cy="86" r="1.3"/>
+      <circle cx="1144" cy="34" r="1.6"/><circle cx="861" cy="91" r="1.2"/>
+      <path d="M643 41l2 8 8 2-8 2-2 8-2-8-8-2 8-2zM1338 31l1.5 6 6 1.5-6 1.5-1.5 6-1.5-6-6-1.5 6-1.5z"/>
+    </g>
+    <path d="M515 187C608 165 660 182 743 151S825 170 897 175 951 212 1021 206 1104 149 1161 165 1291 131 1341 152L1440 158V267H515Z" fill="#50858a"/>
+    <path d="M408 186C612 209 672 154 786 189S909 210 1030 230L1136 216 1220 160 1342 154 1440 99V265H408Z" fill="#356776"/>
+    <path d="M478 215C624 161 730 233 802 217S925 224 984 238H478Z" fill="#244f60"/>
+    <path d="M0 229H1440V360H0z" fill="url(#bay)"/>
+    <path d="M764 230h383m-250 7h148m-198 14h124m-69 24h58m-192 13h143m175-31h79m-104 25h75" fill="none" stroke="#c3e2be" stroke-opacity=".47" stroke-width="2"/>
+    <path d="M979 231h82m-60 6h38m-31 6h54m-97 5h69m-47 8h36m-9 5h34m-56 7h23m-11 7h30m-50 9h43m-33 9h17m4 10h25m-56 9h31" fill="none" stroke="#ffdfa1" stroke-width="3" stroke-linecap="round"/>
+    <g fill="none" stroke="#163947" stroke-width="3.3" stroke-linecap="round">
+      <path d="M923 107q15-1 23 10 5-14 20-19M885 136q10 0 17 7 3-9 14-13M1035 76q11-1 18 7 4-10 15-13"/>
+    </g>
+    <path d="M1227 109 750 39 750 153Z" fill="url(#beam)"/>
+    <path d="M1231 109 1440 64 1440 114Z" fill="url(#beam)" opacity=".25"/>
+    <path d="M1178 201 1201 185 1248 189 1274 175 1302 180 1349 144 1416 137 1440 122V263L1086 244 1121 230 1149 228Z" fill="#143a48"/>
+    <g fill="#112d3b">
+      <path d="M1202 202l12-80h30l11 76Z" fill="#f3deb1"/>
+      <path d="M1229 122h15l11 76h-22Z" fill="#42747a"/>
+      <path d="M1211 142h36l2 15h-40z" fill="#d37857"/>
+      <path d="M1230 142h17l2 15h-18Z" fill="#995649"/>
+      <path d="M1207 119h44l-4 8h-36zM1214 97h30v22h-30zM1209 97l20-13 20 13zM1228 76h2v13h-2z"/>
+      <path d="M1217 101h24v14h-24z" fill="#ffe6a0"/>
+      <path d="M1225 100h2v16h-2zM1234 100h2v16h-2zM1218 170h5v9h-5z"/>
+      <path d="M1208 111v7h42v-7m0 1h-42" fill="none" stroke="#112d3b" stroke-width="2"/>
+      <path d="M1172 188h35v15h-35z" fill="#ddb283"/>
+      <path d="M1166 188l15-12h20l10 12zM1177 192h4v6h-4zM1189 192h5v10h-5z"/>
+    </g>
+    <circle cx="1225" cy="108" r="38" fill="url(#glow)"/>
+    <path d="M1440 163c-62 17-70 33-159 37l-60-7-72 18-34 28 59 12 50 1 144-3 72-15Z" fill="#0c2b39"/>
+    <path d="M858 268h43l-11 8h-24zM881 232v33h-21z" fill="#153d48"/>
+    <path d="M884 237v28h13z" fill="#ffe3ad"/>
+    <path d="M850 280h50m-28 4h19" fill="none" stroke="#acd4b4" stroke-width="2"/>
+    <path d="M0 278C194 245 326 296 472 281S712 231 847 279 1025 335 1175 285 1328 255 1440 273V360H0Z" fill="#1d5965"/>
+    <path d="M0 283C264 215 396 317 539 307S722 266 880 312 1031 324 1223 289 1402 275 1440 268V360H0Z" fill="#143e50"/>
+    <path d="M0 249C309 244 353 302 551 284S792 359 937 339 1223 258 1440 314V360H0Z" fill="#0c2734"/>
+    <path d="M0 0h1440v360H0z" fill="url(#shade)"/>
+    <path d="M0 299H77M601 299C799 299 793 356 975 333S1260 242 1440 306" fill="none" stroke="#a8f4dc" stroke-opacity=".24" stroke-width="1.5"/>
+    <path d="M80 298v2M88 298v2M96 298v2M104 297v4M112 297v4M120 296v6M128 292v14M136 289v20M144 293v12M152 294v10M160 287v24M168 282v34M176 286v26M184 293v12M192 295v8M200 291v16M208 293v12M216 296v6M224 292v14M232 287v24M240 293v12M248 296v6M256 297v4M264 297v4M272 298v2M280 297v4M288 293v12M296 290v18M304 283v32M312 275v48M320 282v34M328 286v26M336 294v10M344 291v16M352 280v38M360 284v30M368 287v24M376 289v20M384 295v8M392 294v10M400 296v6M408 297v4M416 298v2M424 298v2M432 297v4M440 296v6M448 294v10M456 291v16M464 286v26M472 292v14M480 293v12M488 296v6M496 293v12M504 291v16M512 294v10M520 296v6M528 297v4M536 298v2M544 297v4M552 293v12M560 292v14M568 295v8M576 296v6M584 298v2M592 298v2M600 298v2" fill="none" stroke="url(#sound)" stroke-linecap="round" stroke-width="4"/>
+    <g transform="translate(78 95) scale(1.86)">
+      <rect width="48" height="48" rx="13" fill="#74e2c3"/>
+      <path d="M10 17v12M17 11v21M24 17v20M31 11v21M38 17v12" fill="none" stroke="#112a29" stroke-width="3.8" stroke-linecap="round"/>
+    </g>
+    <text x="192" y="174" fill="#f4f6ed" font-family="Georgia, 'Times New Roman', serif" font-size="96" font-weight="bold" letter-spacing="-3">Folio Studio</text>
+    <text x="79" y="244" fill="#c0ebdc" font-family="'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="34" letter-spacing="5">中文有声书桌面制作台</text>
+  </g>
+</svg>
