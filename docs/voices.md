@@ -2,6 +2,16 @@
 
 四个显示名称代表软件中的声音预设。每条参考音频都使用 [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) 的 Voice Design 模式和原创中文短句在本机生成。生成时只提供声音描述和台词，没有传入参考录音、真人名字、声纹或历史有声书成品。四条都可直接试听，续读时使用各自的合成参考音频和同目录的准确转写。
 
+## 首页试听
+
+[远山](https://raw.githubusercontent.com/wang1st/FolioStudio/main/docs/listen/yuanshan.mp3) · [清禾](https://raw.githubusercontent.com/wang1st/FolioStudio/main/docs/listen/qinghe.mp3) · [墨晚](https://raw.githubusercontent.com/wang1st/FolioStudio/main/docs/listen/mowan.mp3) · [林溪](https://raw.githubusercontent.com/wang1st/FolioStudio/main/docs/listen/linxi.mp3)
+
+四段成品朗读同一段内置示例《潮汐来信》。原文取自第一章第二段，制作时采用 0.90 倍速、温暖音色预设，按 48 kHz、320 kbps 导出单声道 MP3。每段均通过引擎质检，转写与原文的 36 个汉字逐字一致。此结果只适用于这四个短片段。
+
+林溪的原始参考音语速较快，直接续读本段多次触发时长报警。制作本次样片时，仅将它的临时参考音用 FFmpeg 的 `atempo=0.72` 放慢，再按相同流程合成。客户端内置的参考音和质检阈值保持原样。在客户端直接制作时，节奏可能与此样片不同。
+
+## 内置参考音
+
 | 声线 | 建议用途 | 候选种子 | 时长 | 中位基频 | 首尾静音 | 最长句间静音 |
 |---|---|---:|---:|---:|---:|---:|
 | 远山 · 男 | 历史与纪实，沉稳浑厚 | 73821 | 9.28 秒 | 102.08 Hz | 320 / 360 毫秒 | 670 毫秒 |

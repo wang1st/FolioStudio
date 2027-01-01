@@ -81,11 +81,14 @@ def notices(folder: Path):
     for name in ("README.md", "requirements.txt", "requirements-base.txt"):
         shutil.copy2(ROOT / "engine" / name, folder / "engine")
     (folder / "docs").mkdir()
+    (folder / "docs/listen").mkdir()
+    # Link to public MP3s online. Only the small waveform graphics ship here.
     for name in (
-        "packaging.md", "voices.md", "cover.svg", "workspace.png", "readings.png",
-        "voices.png", *(f"{slug}.svg" for slug in AUDIO),
+        "guide.md", "packaging.md", "voices.md", "folio-studio.jpg",
+        "workspace.png", "readings.png", "voices.png", "pronunciation.png",
+        *(f"listen/{slug}.png" for slug in AUDIO),
     ):
-        shutil.copy2(ROOT / "docs" / name, folder / "docs")
+        shutil.copy2(ROOT / "docs" / name, folder / "docs" / name)
     if (ROOT / "LICENSE").is_file():
         shutil.copy2(ROOT / "LICENSE", folder)
     dest = folder / "licenses"
