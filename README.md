@@ -4,17 +4,18 @@
 
 把 EPUB、文本 PDF 或自己的书稿拖进来，选好声音，按章导出 MP3。合成和质检都在本机完成，无需上传书稿。
 
-[**下载桌面版**](https://github.com/wang1st/FolioStudio/releases/latest) · [**试听成品**](https://raw.githubusercontent.com/wang1st/FolioStudio/main/docs/listen/yuanshan.mp3) · [**使用指南**](docs/guide.md)
+[**下载桌面版**](https://github.com/wang1st/FolioStudio/releases/latest) · [**试听**](https://raw.githubusercontent.com/wang1st/FolioStudio/main/docs/listen/yuanshan.mp3) · [**使用指南**](docs/guide.md)
 
 ## 同一段话，四种声音
 
 > 小时候，我以为那盏灯是给晚归的人留的。长大以后才知道，它也在为离开的人指明方向。
 
-点选声线，试听 Folio Studio 制作的《潮汐来信》。部分设备会先下载 MP3 再播放。
+听听[四种合成声线](docs/voices.md)怎么读《潮汐来信》。点下方波形打开 MP3，部分设备会先下载。
 
-[![远山 · 沉稳男声，试听 MP3](docs/listen/yuanshan.png)](https://raw.githubusercontent.com/wang1st/FolioStudio/main/docs/listen/yuanshan.mp3) [![清禾 · 温柔女声，试听 MP3](docs/listen/qinghe.png)](https://raw.githubusercontent.com/wang1st/FolioStudio/main/docs/listen/qinghe.mp3)
-
-[![墨晚 · 舒缓女声，试听 MP3](docs/listen/mowan.png)](https://raw.githubusercontent.com/wang1st/FolioStudio/main/docs/listen/mowan.mp3) [![林溪 · 清朗男声，试听 MP3](docs/listen/linxi.png)](https://raw.githubusercontent.com/wang1st/FolioStudio/main/docs/listen/linxi.mp3)
+[![远山 · 沉稳男声，试听 MP3](docs/listen/yuanshan.png)](https://raw.githubusercontent.com/wang1st/FolioStudio/main/docs/listen/yuanshan.mp3)
+[![清禾 · 温柔女声，试听 MP3](docs/listen/qinghe.png)](https://raw.githubusercontent.com/wang1st/FolioStudio/main/docs/listen/qinghe.mp3)
+[![墨晚 · 舒缓女声，试听 MP3](docs/listen/mowan.png)](https://raw.githubusercontent.com/wang1st/FolioStudio/main/docs/listen/mowan.mp3)
+[![林溪 · 清朗男声，试听 MP3](docs/listen/linxi.png)](https://raw.githubusercontent.com/wang1st/FolioStudio/main/docs/listen/linxi.mp3)
 
 ## 同一个“长”，两种读法
 
@@ -40,8 +41,10 @@ Folio Studio 会优先匹配“长大衣”，把它和“长大”区分开。�
 
 无需注册。打开就能试听内置声线、校对读音。首次制作时会自动查找已有组件，只在你确认后下载缺少的部分。两个模型完整下载约 8.05 GB，工具和制作空间另计。
 
-桌面版尚未签名或公证。请先[核对 v1.2.0 校验文件](https://github.com/wang1st/FolioStudio/releases/tag/v1.2.0)，再按[安装指南](docs/packaging.md#使用发布包)完整解压。
+桌面版尚未签名或公证。下载后请核对 SHA-256，再完整解压。
+
+[v1.2.0 校验文件](https://github.com/wang1st/FolioStudio/releases/tag/v1.2.0) · [安装指南](docs/packaging.md#使用发布包)
 
 ---
 
-[声线与样片](docs/voices.md) · [从源码运行](docs/guide.md#从源码运行) · [第三方声明](THIRD_PARTY.md)
+[声线说明](docs/voices.md) · [源码运行](docs/guide.md#从源码运行) · [组件声明](THIRD_PARTY.md)
