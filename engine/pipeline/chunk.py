@@ -72,7 +72,21 @@ def chunk_text(text: str, limit_cjk: int = 120, limit_raw: int = 130,
         return []
     if len(text) <= limit_raw and cjk_count(text) <= limit_cjk:
         return [text]
-    return list(_pack(_pieces(text, limit_cjk, limit_raw), limit_cjk, limit_raw))
+    pieces = list(_pack(_pieces(text, limit_cjk, limit_raw), limit_cjk, limit_raw))
+    # A closing quotation mark alone cannot be synthesized. Move a clause
+    # with it, retaining every character and both size limits.
+    for i in range(len(pieces)-1,0,-1):
+        if not re.fullmatch(r'[\s。”’！？，；…】》」』）。，!?]+', pieces[i]):
+            continue
+        prev=pieces[i-1]
+        ends=[m.end() for m in _UNIT.finditer(prev)]
+        for end in sorted(ends[:-1], key=lambda j:(prev[j-1] not in SENT_END+SOFT_END,abs(j-len(prev)//2))):
+            tail=prev[end:]+pieces[i]
+            if (len(tail)<=limit_raw and cjk_count(tail)<=limit_cjk
+                    and cjk_count(tail) and cjk_count(prev[:end])):
+                pieces[i-1],pieces[i]=prev[:end],tail
+                break
+    return pieces
 
 
 def chunk_paragraphs(paragraphs: list[tuple[int, str]], limit_cjk: int = 120,

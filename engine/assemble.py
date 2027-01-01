@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
+from pipeline.records import replace_file
 
 
 SR = 48000
@@ -169,7 +170,7 @@ def encode(src_wav, dst, bitrate="128k", tempo=None, tone_af=None, out_sr=None):
         if (info.samplerate != out_sr or info.channels != 1 or info.frames <= 0
                 or abs(info.duration - expected) > max(0.5, 0.005 * expected)):
             raise RuntimeError(f"Unexpected MP3: {info.duration:.2f}s, expected {expected:.2f}s")
-        os.replace(tmp, dst)
+        replace_file(tmp, dst)
 
 
 def safe_name(s):

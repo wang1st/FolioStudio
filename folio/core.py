@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import uuid
+import wave
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
 ENGINE = ROOT / "engine"
@@ -138,6 +139,143 @@ def voices(prefs):
     return {v.id: v for v in entries}
 
 
+def local_path(value):
+    """Reject relative, network and device paths before probing imported settings."""
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ValueError("路径为空或含首尾空格")
+    if not value.isprintable():
+        raise ValueError("路径含控制字符")
+    path = Path(value)
+    if (
+        not path.is_absolute()
+        or value.replace("\\", "/").startswith("//")
+        or ".." in path.parts
+    ):
+        raise ValueError("需使用本机绝对路径")
+    if os.name == "nt" and (path.is_reserved() or ":" in value[2:]):
+        raise ValueError("不支持设备路径")
+    # Keep a venv's interpreter path; replacing a symlink with its target
+    # would silently select a different Python environment on macOS/Linux.
+    if path.resolve(strict=True).as_posix().startswith("//"):
+        raise ValueError("请使用本机文件")
+    return path
+
+
+def validate_setting(key, value):
+    """Check an imported value without running or loading its target."""
+    if not isinstance(value, str):
+        raise ValueError("格式无效")
+    if key == "device":
+        if value not in ("auto", "cuda", "cpu", "mps"):
+            raise ValueError("设备无效")
+        return
+    if key == "asr_model" and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}", value):
+        return
+    path = local_path(value)
+    if key in ("python", "qa_python", "ffmpeg"):
+        name = "ffmpeg" if key == "ffmpeg" else r"python(?:3(?:\.\d+)?)?"
+        if os.name == "nt":
+            name += r"\.exe"
+        if (
+            not re.fullmatch(name, path.name, re.I)
+            or not path.is_file()
+            or not os.access(path, os.X_OK)
+        ):
+            raise ValueError("程序文件无效")
+    elif key in ("model", "hf_home", "asr_model"):
+        if not path.is_dir() or (
+            key == "model" and not (path / "config.json").is_file()
+        ):
+            raise ValueError("模型或缓存目录无效")
+    else:
+        raise ValueError("未知设置")
+
+
+def validate_voice(voice):
+    name = voice.get("name")
+    if (
+        not isinstance(name, str)
+        or not name.strip()
+        or len(name) > 18
+        or not name.isprintable()
+    ):
+        raise ValueError("请输入有效声线名称，限 18 个字")
+    ref, prompt = local_path(voice.get("ref")), local_path(voice.get("prompt"))
+    if not ref.is_file() or ref.suffix.lower() != ".wav":
+        raise ValueError("请选择 WAV 录音")
+    if (
+        not prompt.is_file()
+        or prompt.suffix.lower() != ".txt"
+        or prompt.stat().st_size > 1048576
+    ):
+        raise ValueError("逐字稿须为不超过 1 MB 的 TXT 文件")
+    with wave.open(str(ref)) as source:
+        if (
+            source.getframerate() <= 0
+            or source.getnframes() < 2 * source.getframerate()
+        ):
+            raise ValueError("录音过短，建议使用 8–15 秒")
+    if not prompt.read_text("utf-8-sig").strip():
+        raise ValueError("逐字稿为空")
+
+
+def import_options(path, current):
+    """Return selectable settings and warnings. Never mutate the live workspace."""
+    source = local_path(str(path))
+    if not source.is_file() or source.stat().st_size > 1048576:
+        raise ValueError("请选择小于 1 MB 的 preferences.json")
+    data = read(source)
+    if not isinstance(data, dict):
+        raise ValueError("设置文件格式无效")
+    options, warnings = [], []
+    for key in (
+        "python",
+        "qa_python",
+        "model",
+        "ffmpeg",
+        "hf_home",
+        "asr_model",
+        "device",
+    ):
+        value = data.get(key)
+        if not value or value == current.get(key):
+            continue
+        try:
+            validate_setting(key, value)
+            options.append((key, value))
+        except (ValueError, OSError, RuntimeError) as exc:
+            warnings.append(f"{key} 已跳过 · {exc}")
+    existing = voices(current)
+    names = {v.name.casefold() for v in existing.values()}
+    pairs = {(v.ref, v.prompt) for v in existing.values()}
+    candidates = data.get("local_voices", [])
+    if not isinstance(candidates, list) or len(candidates) > 256:
+        raise ValueError("声线清单格式无效或过大")
+    for index, v in enumerate(candidates, 1):
+        try:
+            if not isinstance(v, dict):
+                raise ValueError("格式无效")
+            validate_voice(v)
+            pair = Path(v["ref"]), Path(v["prompt"])
+            if pair in pairs:
+                continue
+            pairs.add(pair)
+            name = base = v["name"].strip()
+            i = 2
+            while name.casefold() in names:
+                suffix = f" ({i})"
+                name = base[: 18 - len(suffix)] + suffix
+                i += 1
+            names.add(name.casefold())
+            voice = dict(
+                name=name, id=uuid.uuid4().hex, ref=v["ref"], prompt=v["prompt"]
+            )
+            options.append(("local_voices", voice))
+        except (ValueError, OSError, RuntimeError, EOFError, wave.Error) as exc:
+            warnings.append(f"声线 {index} 已跳过 · {exc}")
+    return options, warnings
+
+
 class Library:
     def __init__(self, home):
         self.home = Path(home).resolve()
@@ -152,6 +290,8 @@ class Library:
             asr_model="large-v3",
             device="auto",
             local_voices=[],
+            default_voice="yuanshan",
+            default_tempo=0.90,
         )
         self.prefs.update(read(self.settings_file, {}))
         self.voices = voices(self.prefs)
@@ -174,17 +314,27 @@ class Library:
         if not self.projects:
             self.create("潮汐来信", [dict(title=t, text=s) for t, s in DEMO])
 
+    @property
+    def default_tempo(self):
+        tempo = self.prefs.get("default_tempo")
+        if type(tempo) in (int, float) and 0.70 <= tempo <= 1.35:
+            return round(tempo, 2)
+        return 0.90
+
     def create(self, title, chapters):
         if not chapters:
             raise ValueError("需要至少一章文字")
         key = uuid.uuid4().hex
+        voice = self.prefs.get("default_voice")
+        if not isinstance(voice, str) or voice not in self.voices:
+            voice = next(iter(self.voices), "")
         project = dict(
             id=key,
             title=clean_title(title),
             author="",
             chapters=chapters,
-            voice=next(iter(self.voices), ""),
-            tempo=0.9,
+            voice=voice,
+            tempo=self.default_tempo,
             overrides={},
         )
         self.store(project)
@@ -199,9 +349,12 @@ class Library:
     def store(self, project):
         save(self.folder(project) / "project.json", project)
 
-    def configure(self):
-        save(self.settings_file, self.prefs)
-        self.voices = voices(self.prefs)
+    def configure(self, **updates):
+        candidate = {**self.prefs, **updates}
+        registry = voices(candidate)
+        save(self.settings_file, candidate)
+        self.prefs.update(updates)
+        self.voices = registry
 
     def revision(self, project):
         # Isolate stale audio and partial renders by source, voice and model.
@@ -226,6 +379,35 @@ class Library:
 
     def run_folder(self, project):
         return self.folder(project) / "runs" / self.revision(project)
+
+    def previous_pronunciation(self, project, run):
+        """Find a sibling whose revision differs only by its pronunciation rules."""
+        candidates = []
+        for folder in run.parent.iterdir():
+            if folder == run or not re.fullmatch(r"[a-f0-9]{16}", folder.name):
+                continue
+            try:
+                qa = folder / "output" / "qa.jsonl"
+                if folder.resolve() == folder and qa.is_file() and qa.resolve() == qa:
+                    candidates.append((qa.stat().st_mtime_ns, folder))
+            except (OSError, RuntimeError):
+                continue
+        for _, folder in sorted(candidates, reverse=True):
+            try:
+                path = folder / "overrides.json"
+                if path.resolve() != path:
+                    continue
+                rules = read(path, {})["rules"]
+                prior = dict(project, overrides={r["from"]: r["pinyin"] for r in rules})
+                prior.pop("pause_before", None)
+                pauses = [r["from"] for r in rules if r.get("pause_before")]
+                if not pauses and self.run_folder(prior) == folder:
+                    return folder.name
+                if self.run_folder(dict(prior, pause_before=pauses)) == folder:
+                    return folder.name
+            except (OSError, RuntimeError, ValueError, TypeError, KeyError):
+                continue
+        return None
 
     def problems(self, project, render=True):
         p = self.prefs
@@ -259,12 +441,21 @@ class Library:
         ]
 
     def prepare(self, project):
+        from .reading import narration_text
+
         p = self.prefs
         v = self.voices[project["voice"]]
         run = self.run_folder(project)
+        art = self.folder(project) / "cover.jpg"
+        if art.is_file() and not (run / "cover.jpg").exists():
+            run.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(art, run / "cover.jpg")
         for i, chapter in enumerate(project["chapters"], 1):
             title = clean_title(chapter["title"])
-            save(run / "text" / f"{i:06d}.txt", "# " + title + "\n\n" + chapter["text"])
+            save(
+                run / "text" / f"{i:06d}.txt",
+                "# " + title + "\n\n" + narration_text(project, chapter["text"]),
+            )
         rules = self.overrides(project)
         save(run / "overrides.json", {"rules": rules})
         paths = dict(
@@ -275,6 +466,9 @@ class Library:
             cover="cover.jpg",
         )
         config = {k: str(run / d) for k, d in paths.items()}
+        for key in ("ffmpeg", "hf_home"):
+            if p.get(key) and Path(p[key]).is_absolute():
+                config[key] = str(p[key])
         config.update(
             slug=project["id"],
             title=project["title"],
@@ -304,7 +498,11 @@ class Library:
                 compute_type="auto",
             ),
             assembly=dict(
-                profile="warm", tempo=project["tempo"], out_sr=48000, bitrate="320k"
+                profile="warm",
+                tempo=project["tempo"],
+                tempo_clip=[1, 1],
+                out_sr=48000,
+                bitrate="320k",
             ),
             f0fix=dict(enabled=True, tol=0.08, takes=6, min_dur=4),
         )
@@ -318,11 +516,21 @@ def progress(run, count):
     total = {
         ch["index"]: sum(len(s["items"]) for s in ch["sections"]) for ch in chapters
     }
-    parts = {r["id"]: r for r in lines(out / "manifest.jsonl") if "id" in r}
     ready = [0] * count
-    for key, entry in parts.items():
-        i = entry.get("chapter", 0)
-        if 0 < i <= count and (out / "parts" / (key + ".wav")).is_file():
+    try:
+        with os.scandir(out / "parts") as parts:
+            available = {
+                f.name[:-4] for f in parts if f.name.endswith(".wav") and f.is_file()
+            }
+    except FileNotFoundError:
+        return ready, total
+    latest = {
+        r["id"]: r.get("chapter")
+        for r in lines(out / "manifest.jsonl")
+        if isinstance(r.get("id"), str) and r["id"] in available
+    }
+    for i in latest.values():
+        if isinstance(i, int) and 0 < i <= count:
             ready[i - 1] += 1
     return ready, total
 
@@ -343,7 +551,16 @@ def exports(run):
     return result
 
 
-def certify(run, selected):
+def chapter_audio(run, i):
+    matches = [
+        f for f in (run / "audio").glob(f"{i:02d}_*.mp3") if "（未完成" not in f.name
+    ]
+    if len(matches) != 1 or matches[0].stat().st_size < 1:
+        raise ValueError(f"第 {i} 章成品缺失或有冲突")
+    return matches[0]
+
+
+def certify(run, selected, *, validate=None):
     rows = read(run / "output" / "qa_summary.json", {}).get("chapters", [])
     by_chapter = {r["chapter"]: r for r in rows}
     record = read(run / "verified.json", {})
@@ -351,16 +568,11 @@ def certify(run, selected):
     for i in selected:
         row = by_chapter.get(i)
         n = sum(len(s["items"]) for s in chapters[i - 1]["sections"])
-        if not row or row.get("flagged") or not n or row.get("n") != n:
+        if not row or row.get("flagged") != 0 or not n or row.get("n") != n:
             raise ValueError(f"第 {i} 章未通过全量质检")
-        matches = [
-            f
-            for f in (run / "audio").glob(f"{i:02d}_*.mp3")
-            if "（未完成" not in f.name
-        ]
-        if len(matches) != 1 or matches[0].stat().st_size < 1:
-            raise ValueError(f"第 {i} 章成品缺失或有冲突")
-        f = matches[0]
+        f = chapter_audio(run, i)
+        if validate is not None:
+            validate(f)
         record[str(i)] = [f.name, f.stat().st_size, f.stat().st_mtime_ns]
     save(run / "verified.json", record)
 

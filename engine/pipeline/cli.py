@@ -20,6 +20,7 @@ def main() -> None:
     ap.add_argument("--redo", action="store_true", help="synth: record a new take; qa: ignore cached transcripts")
     ap.add_argument("--allow-partial", action="store_true")
     ap.add_argument("--text-dir", default="")
+    ap.add_argument("--from-run", help="reuse: sibling desktop revision ID")
     ap.add_argument("--tol", type=float, default=None,
                     help="f0fix: 允许偏离全书中位数的比例，默认取配置")
     ap.add_argument("--takes", type=int, default=None,
@@ -27,8 +28,10 @@ def main() -> None:
     ap.add_argument("--dry-run", action="store_true", help="f0fix: 只审计不重录")
     ap.add_argument("cmd", choices=["build", "status", "synth", "assemble",
                                     "tag", "qa", "cover", "pron", "all",
-                                    "f0fix"])
+                                    "f0fix", "reuse"])
     args = ap.parse_args()
+    if (args.cmd == "reuse") != (args.from_run is not None):
+        ap.error("reuse requires --from-run, only valid with this command")
 
     book = Book.load(args.book)
     os.environ.update(book.runtime_env)
@@ -41,7 +44,7 @@ def main() -> None:
         ap.error("Missing clip IDs")
 
     if args.chapters:
-        if args.cmd in {"build", "pron", "cover"}:
+        if args.cmd in {"build", "pron", "cover", "reuse"}:
             ap.error("This command always applies to the complete book")
         available = {ch["index"] for ch in book.chapters()}
         if not chapters or len(set(chapters)) != len(chapters) or set(chapters) - available:
@@ -53,6 +56,13 @@ def main() -> None:
     if args.cmd == "build":
         from pipeline.build import build_book
         build_book(book, args.text_dir or None)
+    elif args.cmd == "reuse":
+        from pipeline.reuse import reuse
+        try:
+            result = reuse(book, args.from_run)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            ap.error(str(exc))
+        print(f"reuse: {result['reused']}/{result['total']} from {args.from_run}")
     elif args.cmd == "status":
         print_status(book, chapters)
     elif args.cmd == "cover":

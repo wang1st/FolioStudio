@@ -25,6 +25,27 @@ class TestQA(unittest.TestCase):
         self.parts = self.root / "parts"
         self.parts.mkdir()
 
+    def test_listened_homophones_cannot_hide_omissions_or_changes(self):
+        job = dict(text="梨园，甲。", qa_key="sample")
+        row = dict(id="1", qa_key="sample", flags=["ratio"], tail_hit=True,
+                   cov=1, asr="离原甲", ratio=.33)
+        review = dict(job, id="1", asr=row["asr"], listened=True, reason="已逐字复听")
+        for changed in [{}, dict(review, listened=False), dict(review, qa_key="other"),
+                        dict(review, asr="离元甲"), dict(review, text="梨源甲")]:
+            self.assertEqual(qa.reviewed_homophones(row, job, changed)["flags"], ["ratio"])
+        for bad in [dict(row, cov=.9),dict(row,flags=["coverage","ratio"]),
+                    dict(row,asr="离甲"),dict(row,asr="里原甲")]:
+            self.assertEqual(qa.reviewed_homophones(bad, job, dict(review,asr=bad["asr"])),bad)
+        try:
+            import pypinyin  # noqa: F401
+        except ImportError:
+            self.assertEqual(qa.reviewed_homophones(row,job,review),row)
+        else:
+            result = qa.reviewed_homophones(row,job,review)
+            self.assertFalse(result["flags"])
+            self.assertEqual(result["raw_flags"], ["ratio"])
+            self.assertEqual(result["ratio"], .33)
+
     def test_annotations_are_not_spoken_digits(self):
         text = "银行{hang2}涨了5%"
         wav = self.parts / "sample.wav"
@@ -87,11 +108,11 @@ class TestQA(unittest.TestCase):
     def test_pitch_cache_hits_avoid_rewrite_and_ignore_deleted_files(self):
         wav = self.parts / "keep.wav"
         wav.touch()
-        rec = {"f0": 75, "dur": 6, "mtime": wav.stat().st_mtime_ns}
+        rec = {"f0": 75, "dur": 6, "mtime": wav.stat().st_mtime_ns, "method": consistency.PITCH_VERSION}
         path = self.root / "f0_measure.json"
         path.write_text(json.dumps({"keep": rec, "gone": rec}), "utf8")
         book = SimpleNamespace(out=self.root)
-        with patch("pipeline.consistency.os.replace") as write, \
+        with patch("pipeline.consistency.replace_file") as write, \
                 patch.dict(sys.modules, {"librosa": None}):
             self.assertEqual(consistency.measure(book, ["keep", "gone"]), {"keep": rec})
             self.assertEqual(consistency.measure(book, []), {})

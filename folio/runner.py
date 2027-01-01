@@ -6,9 +6,16 @@ import signal
 import sys
 from pathlib import Path
 from PySide6.QtCore import QProcess, QProcessEnvironment, QObject, Signal, QTimer
-from .core import ROOT, ENGINE, certify, read, save, record_event
+from .core import ROOT, ENGINE, certify, read, save, record_event, chapter_audio
+from .batch import stamp
 
-STAGES = {"build": "分段", "pron": "校音", "all": "合成与质检", "synth": "片段重录"}
+STAGES = {
+    "build": "分段",
+    "pron": "校音",
+    "all": "合成与质检",
+    "synth": "片段重录",
+    "decode": "成品解码检查",
+}
 
 
 class Runner(QObject):
@@ -36,12 +43,14 @@ class Runner(QObject):
         )
         self.root = run
         self.cancelled = False
+        self.checked = {}
         self.steps = [("build", []), ("pron", [])]
         selector = ["--chapters", ",".join(map(str, selected))]
         if mode != "校音":
             if jid:
                 self.steps.append(("synth", [*selector, "--ids", jid, "--redo"]))
             self.steps.append(("all", selector))
+            self.steps.extend(("decode", i) for i in selected)
             record = read(run / "verified.json", {})
             for chapter in selected:
                 record.pop(str(chapter), None)
@@ -60,13 +69,38 @@ class Runner(QObject):
         if not self.steps:
             try:
                 if self.job["mode"] != "校音":
-                    certify(self.root, self.job["chapters"])
+
+                    def validate(path):
+                        if self.checked.get(path) != stamp(path):
+                            raise ValueError("成品在核验期间发生变化")
+
+                    certify(self.root, self.job["chapters"], validate=validate)
             except (ValueError, IndexError, OSError, KeyError) as exc:
                 self._finish(False, str(exc))
                 return
             self._finish(True, "已完成")
             return
         self.command, flags = self.steps.pop(0)
+        if self.command == "decode":
+            try:
+                path = chapter_audio(self.root, flags)
+                self.checked[path] = stamp(path)
+            except (OSError, ValueError) as exc:
+                self._finish(False, str(exc))
+                return
+            flags = [
+                "-v",
+                "error",
+                "-xerror",
+                "-nostdin",
+                "-i",
+                str(path),
+                "-map",
+                "0:a:0",
+                "-f",
+                "null",
+                "-",
+            ]
         self.stage.emit(STAGES[self.command])
         self.output.emit(f"\n── {STAGES[self.command]} ──\n")
         p = self.lib.prefs
@@ -121,6 +155,9 @@ class Runner(QObject):
             *flags,
         ]
         program = p["python"]
+        if self.command == "decode":
+            program = p["ffmpeg"] or "ffmpeg"
+            options = flags
         if offline:
             program = sys.executable
             options = ["--offline-stage", self.command, str(self.root / "book.json")]

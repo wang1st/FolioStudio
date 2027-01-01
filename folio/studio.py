@@ -10,6 +10,7 @@ import shutil
 from PySide6.QtCore import Qt, QTimer, QUrl, QThreadPool, QRunnable, Signal, QObject
 from PySide6.QtGui import (
     QDesktopServices,
+    QImage,
     QKeySequence,
     QShortcut,
     QTextCursor,
@@ -54,8 +55,13 @@ from .design import (
 from .transport import Transport
 from .dialogs import Form, Settings, override, new_voice
 from .runner import Runner
-from .ingest import read_source
+from .environment import Environment, snapshot
+from .ingest import read_preview
+from .import_dialog import ImportDialog
+from . import monitor
+from .batch import background
 from .preview import annotate as scan
+from .preview import listen_candidates
 
 
 def clear(box):
@@ -78,6 +84,7 @@ def scroll():
 
 
 def elide(label, value, length):
+    label.ensurePolished()
     label.setText(label.fontMetrics().elidedText(value, Qt.ElideRight, max(30, length)))
     label.setToolTip(value)
 
@@ -98,7 +105,9 @@ class Importer(QRunnable):
 
     def run(self):
         try:
-            self.events.finished.emit(read_source(self.path), "")
+            self.events.finished.emit(
+                (*read_preview(self.path), self.path.suffix.lower() == ".epub"), ""
+            )
         except Exception as exc:
             self.events.finished.emit(None, str(exc) or "请检查文档格式")
 
@@ -111,7 +120,14 @@ class Studio(QMainWindow):
         self.resize(1440, 894)
         self.setAcceptDrops(True)
         self.lib = Library(home)
+        self.external = {}
+        self.external_root = None
+        self.launching = False
+        self.last_job = None
         self.runner = Runner(self.lib)
+        self.environment = Environment(self)
+        self.environment.changed.connect(self.environment_state)
+        self.environment.finished.connect(self.environment_done)
         self.runner.done.connect(self.finished)
         self.runner.output.connect(self.log_output)
         self.runner.stage.connect(self.staged)
@@ -119,8 +135,8 @@ class Studio(QMainWindow):
         self.index = 0
         self.importing = False
         self.autosave = QTimer(self, interval=550, singleShot=True)
-        self.autosave.timeout.connect(self.commit)
-        self.ticker = QTimer(self, interval=1800)
+        self.autosave.timeout.connect(lambda: self.commit(edited=True))
+        self.ticker = QTimer(self, interval=3200)
         self.ticker.timeout.connect(self.refresh)
         self.hide_note = QTimer(self, interval=5000, singleShot=True)
         self.hide_note.timeout.connect(lambda: self.notice.hide())
@@ -182,7 +198,7 @@ class Studio(QMainWindow):
         prefs = button("", "gear", tip="引擎设置   Ctrl+,", size=22)
         prefs.clicked.connect(self.settings)
         nav.addWidget(prefs, 0, Qt.AlignHCenter)
-        nav.addWidget(text("v1.0", 11, "#819099"), 0, Qt.AlignHCenter)
+        nav.addWidget(text("v1.2", 11, "#819099"), 0, Qt.AlignHCenter)
         row.addWidget(rail)
         row.addWidget(line(True))
         main = layout()
@@ -202,6 +218,9 @@ class Studio(QMainWindow):
         self.saved = text("已保存", 12, MUTE)
         top.addWidget(self.saved)
         top.addStretch()
+        self.envbtn = button("本机环境", "gear", tip="检测环境与本机设置")
+        self.envbtn.clicked.connect(self.settings)
+        top.addWidget(self.envbtn)
         self.openbtn = button(
             "导入书稿", "upload", "secondary", "导入本地文档   Ctrl+O"
         )
@@ -315,6 +334,7 @@ class Studio(QMainWindow):
         self.kicker = text("", 12, ACCENT, 600)
         body.addWidget(self.kicker)
         self.heading = text("", 25, INK, 600)
+        self.heading.setWordWrap(True)
         self.heading.setMinimumWidth(0)
         self.heading.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         body.addWidget(self.heading)
@@ -341,7 +361,7 @@ class Studio(QMainWindow):
         annotate.clicked.connect(self.set_reading)
         strip.addWidget(annotate)
         self.play_ch = button("听本章", "play", "secondary")
-        self.play_ch.clicked.connect(self.listen_chapter)
+        self.play_ch.clicked.connect(lambda: self.listen_chapter())
         strip.addWidget(self.play_ch)
         body.addLayout(strip)
         self.workspace.addWidget(editor)
@@ -406,7 +426,7 @@ class Studio(QMainWindow):
         col.addStretch()
         col.addWidget(line())
         status = layout(horizontal=True)
-        status.addWidget(text("全书进度", 14, INK, 600))
+        status.addWidget(text("分段合成", 14, INK, 600))
         status.addStretch()
         self.pct = text("", 14, ACCENT, 600)
         status.addWidget(self.pct)
@@ -430,12 +450,18 @@ class Studio(QMainWindow):
         self.job_folder = button("工作目录", "folder", "secondary")
         self.job_folder.clicked.connect(
             lambda: show_folder(
-                self.runner.root if self.runner.job else self.lib.folder(self.project)
+                self.runner.root
+                if self.runner.active
+                else self.external_root or self.lib.folder(self.project)
             )
         )
         self.cancel = button("停止任务", "stop", "danger")
         self.cancel.clicked.connect(self.stop)
         self.cancel.hide()
+        self.result_folder = button("成品目录", "folder", "secondary")
+        self.result_folder.clicked.connect(lambda: show_folder(self.delivery))
+        self.result_folder.hide()
+        bar.addWidget(self.result_folder)
         bar.addWidget(self.job_folder)
         bar.addWidget(self.cancel)
         col.addLayout(bar)
@@ -446,7 +472,10 @@ class Studio(QMainWindow):
         self.job_meter.setValue(0)
         col.addWidget(self.job_meter)
         self.job_status = text(
-            "完成引擎设置后，可以制作单章或全书。", 13, ACCENT, wrap=True
+            "点击「开始制作」选择单章或全书，首次制作会自动检查运行环境。",
+            13,
+            ACCENT,
+            wrap=True,
         )
         col.addWidget(self.job_status)
         self.log = QPlainTextEdit()
@@ -457,11 +486,26 @@ class Studio(QMainWindow):
         self.log.setStyleSheet(
             "font:13px 'Cascadia Mono','Consolas',monospace; color:#c4ced9; background:#101316;padding:15px;"
         )
+        self.report = monitor.Chapters(self)
+        self.report.setVisible(False)
+        col.addWidget(self.report, 4)
+        self.detail_btn = button("查看技术日志", "down", "secondary")
+        self.detail_btn.setCheckable(True)
+        self.detail_btn.toggled.connect(self.toggle_detail)
+        self.detail_btn.hide()
+        bar.insertWidget(2, self.detail_btn)
         col.addWidget(self.log, 3)
         col.addWidget(text("运行历史", 15, INK, 600))
         area, self.history = scroll()
         col.addWidget(area, 2)
         return page
+
+    def toggle_detail(self, show):
+        self.detail_btn.setText("  查看章节" if show else "  查看技术日志")
+        self.log.setVisible(show)
+        self.report.setVisible(not show)
+        if show:
+            self.log.moveCursor(QTextCursor.End)
 
     def notify(self, message):
         self.notice.setText(message)
@@ -471,6 +515,8 @@ class Studio(QMainWindow):
     def navigate(self, index):
         self.commit()
         self.pages.setCurrentIndex(index)
+        if index == 3 and self.log.isVisible():
+            self.log.moveCursor(QTextCursor.End)
         for i, (btn, image, title, key) in enumerate(self.navs):
             btn.setChecked(i == index)
             color = ACCENT if i == index else MUTE
@@ -482,6 +528,7 @@ class Studio(QMainWindow):
             self.voice_cards()
         elif index == 3:
             self.history_rows()
+            self.refresh()
 
     def select(self, project):
         self.commit()
@@ -508,10 +555,12 @@ class Studio(QMainWindow):
     def book_banner(self):
         clear(self.book_info)
         p = self.project
-        self.book_info.addWidget(Cover(p["title"], 68))
+        self.book_info.addWidget(
+            Cover(p["title"], 68, self.lib.folder(p) / "cover.jpg")
+        )
         stack = layout(gap=5)
         title = text("", 16, INK, 600)
-        elide(title, p["title"], 130)
+        elide(title, p["title"], 126)
         stack.addWidget(title)
         self.book_words = text("", 12, MUTE)
         stack.addWidget(self.book_words)
@@ -525,7 +574,7 @@ class Studio(QMainWindow):
 
     def book_count(self):
         chs = self.project["chapters"]
-        size = sum(len(c["text"].strip()) for c in chs)
+        size = sum(len("".join(c["text"].split())) for c in chs)
         self.chapter_count.setText(f"章节目录   {len(chs)}")
         self.book_words.setText(f"{len(chs)} 章   ·   {size:,} 字")
 
@@ -554,7 +603,7 @@ class Studio(QMainWindow):
         self.update_marks()
         self.refresh()
         self.tab(0)
-        if index + 1 in self.audio:
+        if index + 1 in self.audio or self.sample:
             self.listen_chapter(False)
         elif self.voice:
             self.preview(self.voice, False)
@@ -624,13 +673,16 @@ class Studio(QMainWindow):
         self.chapters.addStretch()
 
     def count_words(self):
-        n = len(self.editor.toPlainText().strip())
+        n = len("".join(self.editor.toPlainText().split()))
         sec = round(n / 3.4 / self.project["tempo"])
         self.count.setText(f"{n:,} 字    ·    约 {sec // 60:02d}:{sec % 60:02d}")
 
     def update_marks(self):
         raw = self.editor.toPlainText()
         self.preview_text, marks = scan(self.lib, self.project, raw)
+        self.listen_chars = listen_candidates(
+            self.lib.prefs["model"], self.preview_text
+        )
         selections = []
         unique = {}
         cursor = QTextCursor(self.editor.document())
@@ -651,17 +703,28 @@ class Studio(QMainWindow):
             selections.append(sel)
             unique[word] = py
         self.editor.setExtraSelections(selections)
+        self.reading_labels = (unique, len(marks))
+        self.fill_readings()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "reading_labels"):
+            QTimer.singleShot(0, self.fill_readings)
+
+    def fill_readings(self):
+        unique, num_marks = self.reading_labels
         clear(self.pron_bar)
         if not unique:
             return
         self.pron_bar.addWidget(text("读音", 12, MUTE))
-        budget = max(130, self.editor.width() - 150)
+        budget = max(130, self.editor.width() - 166)
         for i, (word, py) in enumerate(unique.items()):
             label = word + "   " + py
             item = button(label, tip="调整本书读音 · " + word)
             item.setStyleSheet(
                 "QPushButton {background:#1b302e;color:#86dec8;font-size:12px;padding:0 10px;} QPushButton:hover{background:#294840;}"
             )
+            item.ensurePolished()
             item.setFixedHeight(29)
             span = item.fontMetrics().horizontalAdvance(label) + 34
             if i >= 3 or budget < span:
@@ -671,7 +734,7 @@ class Studio(QMainWindow):
             self.pron_bar.addWidget(item)
             budget -= span
         self.pron_bar.addStretch()
-        see = button(f"查看 {len(marks)} 处", "arrow", size=13)
+        see = button(f"查看 {num_marks} 处", "arrow", size=13)
         see.setLayoutDirection(Qt.RightToLeft)
         see.clicked.connect(lambda: self.tab(1))
         self.pron_bar.addWidget(see)
@@ -685,9 +748,9 @@ class Studio(QMainWindow):
         self.play_ch.setEnabled(False)
         self.autosave.start()
 
-    def commit(self):
+    def commit(self, *, edited=False):
         if self.project:
-            if self.autosave.isActive():
+            if edited or self.autosave.isActive():
                 self.update_marks()
             self.autosave.stop()
             self.lib.store(self.project)
@@ -710,18 +773,38 @@ class Studio(QMainWindow):
         except (OSError, ValueError):
             return
         self.filter_chapters()
-        self.play_ch.setEnabled(self.index + 1 in self.audio)
-        percent = len(self.audio) * 100 // n
-        self.pct.setText(f"{percent}%")
-        self.meter.setValue(percent)
-        self.overview.setText(
-            f"已交付 {len(self.audio)} / {n} 章    ·    已合成 {sum(self.have)} 段"
+        proof = folder / "proof.mp3"
+        self.sample = (
+            proof
+            if self.index == 0 and 1 not in self.audio and proof.is_file()
+            else None
         )
+        self.play_ch.setText("  听校样" if self.sample else "  听本章")
+        self.play_ch.setEnabled(self.index + 1 in self.audio or self.sample is not None)
+        total = sum(self.totals.values())
+        if total:
+            percent = sum(self.have) * 100 / total
+            self.pct.setText(f"{percent:.1f}%" if percent < 100 else "100%")
+            self.meter.setRange(0, total)
+            self.meter.setValue(sum(self.have))
+        else:
+            self.pct.setText("0%")
+            self.meter.setRange(0, 100)
+            self.meter.setValue(0)
+        self.overview.setText(
+            f"已验收 {len(self.audio)}/{n} 章   ·   已合成 {sum(self.have):,} 段"
+        )
+        if not self.runner.active:
+            monitor.update_window(self)
         if self.runner.active:
             job = self.runner.job
             target = self.lib.projects[job["project"]]
             try:
-                h, totals = progress(self.runner.root, len(target["chapters"]))
+                h, totals = (
+                    (self.have, self.totals)
+                    if self.runner.root == folder
+                    else progress(self.runner.root, len(target["chapters"]))
+                )
                 ready = sum(h[i - 1] for i in job["chapters"])
                 goal = sum(totals.get(i, 0) for i in job["chapters"])
                 self.job_meter.setRange(0, max(1, goal))
@@ -736,7 +819,7 @@ class Studio(QMainWindow):
         clear(self.voice_box)
         voice = self.voice
         self.voice_box.addWidget(Avatar(self.project["voice"], 35))
-        picker = QComboBox()
+        picker = self.voice_picker = QComboBox()
         chevron = QLabel(picker)
         chevron.setPixmap(icon("down", MUTE).pixmap(16, 16))
         chevron.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -759,7 +842,15 @@ class Studio(QMainWindow):
         self.voice_box.addWidget(listen)
         self.voice_note.setText(voice.description if voice else "请选择一个可用的声线")
 
+    def locked(self):
+        if self.external.get("project") == self.project["id"]:
+            self.notify("正在制作这本书。暂停任务后可修改书稿、读音或声线。")
+            return True
+        return False
+
     def choose_voice(self, key):
+        if self.locked():
+            return
         self.project["voice"] = key
         self.voice_controls()
         self.commit()
@@ -778,7 +869,15 @@ class Studio(QMainWindow):
             )
 
     def listen_chapter(self, play=True):
-        if self.index + 1 in self.audio:
+        if self.sample:
+            self.transport.load(
+                self.sample,
+                "开篇校样",
+                f"{self.voice.name if self.voice else ''}  ·  片段试听",
+                play,
+                self.lib.prefs["ffmpeg"],
+            )
+        elif self.index + 1 in self.audio:
             self.transport.load(
                 self.audio[self.index + 1],
                 self.heading.text(),
@@ -805,6 +904,8 @@ class Studio(QMainWindow):
         menu.exec(self.editor.mapToGlobal(pos))
 
     def set_reading(self, word=None):
+        if self.locked():
+            return
         if not isinstance(word, str):
             word = self.editor.textCursor().selectedText().strip()
         if override(self, self.project, word):
@@ -824,7 +925,33 @@ class Studio(QMainWindow):
         self.review.addWidget(
             text("按最长短语匹配。同长时优先采用本书读音。", 13, MUTE, wrap=True)
         )
-        for word, py in self.project["overrides"].items():
+        words = self.project["overrides"]
+        chapter_text = self.editor.toPlainText()
+        matches = [(w, py) for w, py in words.items() if w in chapter_text]
+        if len(words) > 5:
+            expand = button(
+                f"本章涉及 {len(matches)} 条  ·  展开本书全部 {len(words)} 条",
+                "down",
+                "secondary",
+            )
+            expand.setCheckable(True)
+            self.review.addWidget(expand)
+        word_list = QWidget()
+        word_box = layout(word_list, gap=4)
+        self.review.addWidget(word_list)
+
+        def fill_words(all_items):
+            clear(word_box)
+            if len(words) > 5:
+                expand.setText(
+                    "收起本书词典"
+                    if all_items
+                    else f"本章涉及 {len(matches)} 条  ·  展开本书全部 {len(words)} 条"
+                )
+            for word, py in words.items() if all_items else matches[:3]:
+                add_row(word, py)
+
+        def add_row(word, py):
             row = layout(horizontal=True, gap=7)
             row.addWidget(text(word + "    " + py, 14, ACCENT, wrap=True), 1)
             edit = button("", "pen", tip="编辑")
@@ -833,7 +960,11 @@ class Studio(QMainWindow):
             remove.clicked.connect(lambda _, w=word: self.remove_rule(w))
             row.addWidget(edit)
             row.addWidget(remove)
-            self.review.addLayout(row)
+            word_box.addLayout(row)
+
+        fill_words(len(words) <= 5)
+        if len(words) > 5:
+            expand.toggled.connect(fill_words)
         self.review.addSpacing(14)
         self.review.addWidget(text("本章朗读预览", 17, weight=600))
         self.review.addWidget(
@@ -843,6 +974,21 @@ class Studio(QMainWindow):
         )
         run = self.run_dir
         preview = self.preview_text
+        if self.listen_chars:
+            check = button(
+                f"建议抽听 {len(self.listen_chars)} 个字   ·   "
+                + " ".join(list(self.listen_chars)[:5])
+                + (" …" if len(self.listen_chars) > 5 else ""),
+                "down",
+                "secondary",
+            )
+            check.setToolTip(
+                "朗读副本中没有独立模型词元的汉字。可定位原文并选择完整词组标音。"
+            )
+            check.clicked.connect(
+                lambda: self.pick_character(check, self.locate_character)
+            )
+            self.review.addWidget(check)
         formatted = re.sub(
             r"(\{[a-zA-Zvü]+[1-5]\})",
             r'<span style="color:#74e2c3">\1</span>',
@@ -886,7 +1032,27 @@ class Studio(QMainWindow):
         go.clicked.connect(lambda: self.start("校音"))
         self.review.addWidget(go)
 
+    def pick_character(self, control, select):
+        menu = QMenu(self)
+        menu.addSection("建议核对读音，未判定为错误")
+        for ch, count in self.listen_chars.items():
+            menu.addAction(f"{ch}    × {count}", lambda _, c=ch: select(c))
+        menu.exec(control.mapToGlobal(control.rect().bottomLeft()))
+
+    def locate_character(self, ch):
+        self.tab(0)
+        cursor = self.editor.document().find(ch, self.editor.textCursor())
+        if cursor.isNull():
+            cursor = self.editor.document().find(ch)
+        if not cursor.isNull():
+            self.editor.setTextCursor(cursor)
+            self.editor.ensureCursorVisible()
+            self.editor.setFocus()
+            self.notify("可选中完整词组，右键设定读音")
+
     def remove_rule(self, word):
+        if self.locked():
+            return
         self.project["overrides"].pop(word, None)
         if word in self.project.get("pause_before", []):
             self.project["pause_before"].remove(word)
@@ -894,34 +1060,140 @@ class Studio(QMainWindow):
         self.commit()
         self.readings()
 
-    def segment(self, box, jid, description):
+    def segment(self, box, jid, description, candidate=None):
+        from .batch import digest
+
         row = layout(horizontal=True, gap=5)
         row.addWidget(text(description, 13, INK, wrap=True), 1)
         path = self.run_dir / "output" / "parts" / (jid + ".wav")
         listen = button("", "play", tip="试听片段")
         listen.setEnabled(path.is_file())
-        listen.clicked.connect(lambda: self.transport.load(path, jid, "原始片段"))
         row.addWidget(listen)
         redo = button("重录")
         redo.clicked.connect(lambda: self.start("重录", jid))
         row.addWidget(redo)
         box.addLayout(row)
+        if not candidate:
+            listen.clicked.connect(lambda: self.transport.load(path, jid, "原始片段"))
+            return
+
+        source, info = candidate
+        confirm = button("确认同音", tip="请先试听本段，再核对每个字的读音和声调")
+        row.insertWidget(2, confirm)
+        confirm.setEnabled(False)
+        heard = None
+
+        def play():
+            nonlocal heard
+            heard = None
+            confirm.setEnabled(False)
+            try:
+                signature = digest(path)
+            except OSError:
+                self.notify("找不到片段，请重新打开质检记录。")
+                return
+            self.transport.load(path, jid, "原始片段")
+            if self.transport.path == path:
+                heard = signature
+                confirm.setEnabled(True)
+
+        def acknowledge():
+            if heard and self._record_listen(path, source, info, heard):
+                confirm.setEnabled(False)
+                confirm.setText("待复检")
+                listen.clicked.disconnect(play)
+                listen.clicked.connect(
+                    lambda: self.transport.load(path, jid, "原始片段")
+                )
+
+        listen.clicked.connect(play)
+        confirm.clicked.connect(acknowledge)
+
+    def _record_listen(self, path, source, info, heard):
+        """Record a request for rechecking. Only the engine can accept it."""
+        import json
+        from .batch import acquire, digest
+        from pipeline.records import append_log, latest_records
+
+        def busy():
+            return (
+                self.runner.active
+                or self.launching
+                or self.external
+                or background(self.lib.home).get("active")
+            )
+
+        folder = path.parent.parent
+        jid = info["id"]
+        if busy():
+            self.notify("请先暂停制作，再登记复听。")
+            return False
+        if (
+            self.transport.path != path
+            or self.transport.media.error() != self.transport.media.Error.NoError
+        ):
+            self.notify("请重新试听本段。")
+            return False
+        reply = QMessageBox.question(
+            self,
+            "确认已逐字复听",
+            f"<p>朗读稿　{html.escape(source)}</p><p>转写　{html.escape(info['asr'])}</p>"
+            "<p>已听完整段，能确认每个字都同音同调，且没有漏读、添字或改读吗？</p>"
+            "<p>此次登记保留原报警。重新质检后，由引擎核对拼音与声调。</p>",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return False
+        try:
+            if busy():
+                raise ValueError("制作已启动，请暂停后再登记。")
+            with acquire(self.lib.home):
+                if (
+                    folder != self.run_dir / "output"
+                    or self.transport.path != path
+                    or latest_records(folder / "qa.jsonl").get(jid) != info
+                    or digest(path) != heard
+                ):
+                    raise ValueError("片段或质检记录已变化，请刷新并重新试听。")
+                review = dict(
+                    id=jid,
+                    qa_key=info["qa_key"],
+                    text=source,
+                    asr=info["asr"],
+                    listened=True,
+                    reason="人工复听确认，逐字同音同调，无漏读或添字。",
+                )
+                with append_log(folder / "listened.jsonl") as stream:
+                    stream.write(json.dumps(review, ensure_ascii=False) + "\n")
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.notify(f"未登记复听 · {exc}")
+            return False
+        self.notify("复听已登记。请点击「制作并检查本章」重新质检。")
+        return True
 
     def quality(self):
+        from pipeline.asr_text import norm
+
         clear(self.qa)
         folder = self.run_dir / "output"
-        summary = read(folder / "qa_summary.json", {})
-        row = next(
-            (r for r in summary.get("chapters", []) if r["chapter"] == self.index + 1),
-            None,
-        )
+        chapter = self.index + 1
+        sources = read(self.run_dir / "build" / "chapters.json", [])
+        findings = {
+            r["id"]: r
+            for r in lines(folder / "qa.jsonl")
+            if r.get("chapter") == chapter and r.get("id")
+        }
+        reviews = {r["id"]: r for r in lines(folder / "listened.jsonl") if r.get("id")}
         self.qa.addWidget(text("本章质检", 18, weight=600))
-        if row:
+        if findings:
+            checked = len(findings)
+            mean = sum(r.get("cov", 0) for r in findings.values()) / checked
             self.qa.addWidget(
                 text(
-                    f"检查 {row['n']} 段    ·    异常 {row['flagged']} 段    ·    平均覆盖率 {row['mean_cov']:.1%}",
-                    14,
-                    ACCENT,
+                    f"检查 {checked} 段    ·    平均转写长度比 {mean:.1%}    ·    低相似筛选线 90%",
+                    13,
+                    MUTE,
                     wrap=True,
                 )
             )
@@ -929,64 +1201,201 @@ class Studio(QMainWindow):
             self.qa.addWidget(
                 text(
                     "当前版本尚无识别记录。合成后检查音高、内容缺漏与尾句。",
-                    14,
+                    13,
                     MUTE,
                     wrap=True,
                 )
             )
-        f0 = read(folder / "f0fix.json", {})
+        f0 = read(folder / f"f0fix-{chapter:02d}.json", {})
+        if not f0:
+            latest = read(folder / "f0fix.json", {})
+            if latest.get("chapters") == [chapter]:
+                f0 = latest
         if f0:
             self.qa.addWidget(
                 text(
                     f"本次音高基准 {f0.get('target', 0)} Hz    ·    仍有 {len(f0.get('residual', []))} 段偏离",
                     13,
                     MUTE,
+                    wrap=True,
                 )
             )
-        sources = read(self.run_dir / "build" / "chapters.json", [])
-        findings = {
-            r["id"]: r
-            for r in lines(folder / "qa.jsonl")
-            if r.get("chapter") == self.index + 1
-        }
+
+        groups = {"全部": [], "异常": [], "低相似": [], "已复听": []}
         if len(sources) > self.index:
             for s, section in enumerate(sources[self.index]["sections"]):
                 for i, item in enumerate(section["items"]):
-                    jid = f"{self.index + 1:02d}_{s:03d}_{i:05d}"
-                    info = findings.get(jid)
-                    self.qa.addWidget(line())
-                    self.segment(self.qa, jid, f"{i + 1:02d}   {item['text']}")
-                    if info:
-                        flags = info.get("flags", [])
-                        self.qa.addWidget(
-                            text(
-                                "、".join(flags)
-                                if flags
-                                else "通过   ·   " + str(info["dur"]) + " 秒",
-                                12,
-                                "#f3ad85" if flags else ACCENT,
-                            )
+                    jid = f"{chapter:02d}_{s:03d}_{i:05d}"
+                    data = findings.get(jid, {})
+                    entry = (len(groups["全部"]) + 1, jid, item["text"], data)
+                    groups["全部"].append(entry)
+                    if data.get("flags"):
+                        groups["异常"].append(entry)
+                    if data.get("reviewed"):
+                        groups["已复听"].append(entry)
+                    elif data.get("ratio", 1) < 0.9:
+                        groups["低相似"].append(entry)
+
+        def describe(box, entry):
+            number, jid, source, info = entry
+            flags = info.get("flags", [])
+            done = info.get("reviewed") or {}
+            transcript = info.get("asr", "")
+            ratio = info.get("ratio", 1)
+            recorded = reviews.get(jid, {})
+            pending = (
+                flags == ["ratio"]
+                and recorded.get("listened") is True
+                and recorded.get("qa_key") == info.get("qa_key")
+                and recorded.get("text") == source
+                and recorded.get("asr") == transcript
+                and recorded.get("reason")
+            )
+            eligible = (
+                not pending
+                and not done
+                and flags == ["ratio"]
+                and info.get("qa_key")
+                and info.get("tail_hit")
+                and info.get("cov") == 1
+                and transcript
+                and 2 <= len(norm(source)) == len(norm(transcript)) <= 12
+            )
+            box.addWidget(line())
+            self.segment(
+                box,
+                jid,
+                f"{number:02d}   {source}",
+                (source, info) if eligible else None,
+            )
+            if not info:
+                return
+            problems = {
+                "ratio": "相似度异常",
+                "short": "时长过短",
+                "coverage": "疑似缺漏",
+                "tail": "尾句缺失",
+                "missing": "缺少录音",
+            }
+            label = "、".join(problems.get(k, k) for k in flags) or "通过"
+            if pending:
+                label += "   ·   已登记复听，待重新质检"
+            if done:
+                raw = "、".join(problems.get(k, k) for k in info.get("raw_flags", []))
+                label += f"   ·   已复听同音差异   ·   原报警 {raw}"
+            if "ratio" in info:
+                label += f"   ·   相似度 {ratio:.1%}"
+            if "dur" in info:
+                label += f"   ·   {info['dur']} 秒"
+            color = "#f3ad85" if flags else ACCENT if done else MUTE
+            box.addWidget(text(label, 12, color, wrap=True))
+            if done.get("reason") or pending:
+                box.addWidget(
+                    text(
+                        "复听说明　" + str(done.get("reason") or pending),
+                        12,
+                        ACCENT,
+                        wrap=True,
+                    )
+                )
+            if transcript and (flags or done or ratio < 1):
+                if re.search(
+                    r"(?:字幕|志愿者|优优独播|感谢观看|谢谢大家).{0,55}$", transcript
+                ) and not re.search(r"字幕|志愿者|优优独播|感谢观看|谢谢大家", source):
+                    box.addWidget(
+                        text(
+                            "转写末尾可能多出一句，请试听核对。",
+                            12,
+                            "#f3ad85",
+                            wrap=True,
                         )
-                        mismatch = info.get("ratio", 1) < 1
-                        if mismatch and not flags:
-                            self.qa.addWidget(
-                                text(
-                                    "转写有差异，建议试听并核对数字、专名与否定词。",
-                                    12,
-                                    "#f3c188",
-                                    wrap=True,
-                                )
-                            )
-                        if (flags or mismatch) and info.get("asr"):
-                            self.qa.addWidget(
-                                text("识别文本　" + info["asr"], 12, MUTE, wrap=True)
-                            )
+                    )
+                transcribed = text("识别文本　" + transcript, 12, MUTE, wrap=True)
+                if ratio >= 0.9 and not flags and not done:
+                    toggle = button("查看转写", "down", size=13)
+                    toggle.setCheckable(True)
+                    toggle.toggled.connect(transcribed.setVisible)
+                    transcribed.hide()
+                    box.addWidget(toggle, 0, Qt.AlignLeft)
+                box.addWidget(transcribed)
+
+        if groups["全部"]:
+            lookup = layout(horizontal=True, gap=4)
+            query = QLineEdit()
+            query.setPlaceholderText("搜索本章原文或转写")
+            query.setClearButtonEnabled(True)
+            lookup.addWidget(query, 1)
+            if self.listen_chars:
+                inspect = button("抽听选字", "down", "secondary")
+                inspect.clicked.connect(
+                    lambda: self.pick_character(inspect, query.setText)
+                )
+                lookup.addWidget(inspect)
+            self.qa.addLayout(lookup)
+            filters = layout(horizontal=True, gap=2)
+            self.qa.addLayout(filters)
+            buttons = {}
+            for key, entries in groups.items():
+                option = button(f"{key} {len(entries)}", role="tab")
+                option.setCheckable(True)
+                option.clicked.connect(lambda _, k=key: display(k))
+                buttons[key] = option
+                filters.addWidget(option)
+            filters.addStretch()
+            content = layout(gap=5)
+            self.qa.addLayout(content)
+
+            def display(category, page=0):
+                clear(content)
+                term = query.text().strip().casefold()
+                for key, control in buttons.items():
+                    control.setChecked(key == category)
+                    visible = [
+                        e
+                        for e in groups[key]
+                        if not term
+                        or term in e[2].casefold()
+                        or term in e[3].get("asr", "").casefold()
+                    ]
+                    control.setText(f"{key} {len(visible)}")
+                    if key == category:
+                        collection = visible
+                if not collection:
+                    content.addWidget(text("没有符合条件的片段", 13, MUTE))
+                limit = 12
+                if len(collection) > limit:
+                    pager = layout(horizontal=True, gap=4)
+                    offset = page * limit
+                    pager.addWidget(
+                        text(
+                            f"第 {offset + 1}–{min(offset + limit, len(collection))} 段，共 {len(collection)} 段",
+                            12,
+                            MUTE,
+                        ),
+                        1,
+                    )
+                    for name, step in (("上一页", -1), ("下一页", 1)):
+                        ctrl = button(name)
+                        ctrl.setEnabled(0 <= (page + step) * limit < len(collection))
+                        ctrl.clicked.connect(
+                            lambda _, n=page + step: display(category, n)
+                        )
+                        pager.addWidget(ctrl)
+                    content.addLayout(pager)
+                for entry in collection[page * limit : (page + 1) * limit]:
+                    describe(content, entry)
+                self.qa_area.verticalScrollBar().setValue(0)
+
+            query.textChanged.connect(lambda _: display("全部"))
+            display("异常" if groups["异常"] else "全部")
         run = button("制作并检查本章", "play", "secondary")
         run.clicked.connect(lambda: self.start("本章"))
         self.qa.addWidget(run)
         self.qa.addStretch()
 
     def info(self):
+        if self.locked():
+            return
         form = Form(self, "项目信息")
         form.entry("title", "书名", self.project["title"])
         form.entry("author", "作者", self.project["author"])
@@ -1012,6 +1421,8 @@ class Studio(QMainWindow):
             self.editor.setFocus()
 
     def new_chapter(self):
+        if self.locked():
+            return
         if self.runner.active:
             self.notify("请在任务结束后调整章节结构")
             return
@@ -1043,12 +1454,16 @@ class Studio(QMainWindow):
         self.popup(menu, self.more)
 
     def move_chapter(self, delta):
+        if self.locked():
+            return
         chs = self.project["chapters"]
         i = self.index
         chs.insert(i + delta, chs.pop(i))
         self.show_chapter(i + delta)
 
     def rename(self):
+        if self.locked():
+            return
         name, ok = QInputDialog.getText(
             self, "重命名章节", "章节标题", text=self.heading.text()
         )
@@ -1076,7 +1491,7 @@ class Studio(QMainWindow):
         for p in reversed(self.lib.projects.values()):
             card = panel("card")
             row = layout(card, True, 17, 17)
-            row.addWidget(Cover(p["title"], 53))
+            row.addWidget(Cover(p["title"], 53, self.lib.folder(p) / "cover.jpg"))
             info = layout(gap=6)
             info.addWidget(text(p["title"], 17, weight=600, wrap=True))
             v = self.lib.voices.get(p["voice"])
@@ -1137,14 +1552,74 @@ class Studio(QMainWindow):
         if new_voice(self, self.lib):
             self.voice_cards()
             self.voice_controls()
-
-    def settings(self):
-        if self.runner.active:
-            self.notify("制作过程中已锁定引擎设置")
-            return
-        if Settings(self, self.lib).exec():
             self.refresh()
+
+    def production_active(self):
+        return bool(
+            self.runner.active
+            or self.launching
+            or self.external
+            or background(self.lib.home).get("active")
+        )
+
+    def environment_state(self):
+        env = self.environment
+        if env.job:
+            caption = "正在安装…" if env.mode == "install" else "正在检测…"
+            tip = env.message
+        elif env.ready:
+            caption = "环境已识别" if not env.verified else "环境已检查"
+            tip = "查看本机环境与新书默认值"
+        else:
+            caption = "准备环境"
+            tip = env.error or "查看缺失组件，按需安装"
+        self.envbtn.setText("  " + caption)
+        self.envbtn.setAccessibleName(caption)
+        self.envbtn.setToolTip(tip)
+
+    def environment_done(self):
+        if not self.production_active():
+            self.refresh()
+        if self.environment.error:
+            self.notify("环境准备未完成，点击「准备环境」查看详情。")
+
+    def settings(self, *, resume=False):
+        env = self.environment
+        readonly = self.production_active()
+        if not readonly and not env.job and not env.report and not env.error:
+            env.start()
+        form = Settings(self, self.lib)
+        if readonly:
+            form.inspect_only()
+        elif resume:
+            form.resume = True
+            form.go.setText("保存并继续制作")
+            form.refresh_health()
+        accepted = form.exec()
+        form.deleteLater()
+        if accepted:
+            self.voice_controls()
+            if self.pages.currentIndex() == 2:
+                self.voice_cards()
+            self.refresh()
+            if form.original != snapshot(self.lib.prefs):
+                env.verified = env.report = None
+                if not resume:
+                    env.start()
             self.notify("已保存本机设置")
+        return accepted
+
+    def ensure_environment(self):
+        env = self.environment
+        while not self.production_active():
+            outcome = env.check(self)
+            if outcome is None:
+                return False
+            if outcome:
+                return True
+            if not self.settings(resume=True):
+                return False
+        return False
 
     def import_menu(self):
         menu = QMenu(self)
@@ -1183,8 +1658,27 @@ class Studio(QMainWindow):
         if error:
             self.notify("未导入 · " + error)
             return
-        title, chs = result
-        self.select(self.lib.create(title, chs))
+        title, chs, meta, is_epub = result
+        history = False
+        author = meta.get("author", "")
+        if is_epub:
+            review = ImportDialog(self, title, chs, meta)
+            if not review.exec():
+                self.notify("已取消导入，未创建项目")
+                return
+            title, chs, author, history = review.selection()
+        book = self.lib.create(title, chs)
+        book["author"] = author
+        if history:
+            book["reading_profile"] = "history-v1"
+        self.lib.store(book)
+        if meta.get("cover"):
+            art = QImage.fromData(meta["cover"])
+            if not art.isNull():
+                art.scaled(
+                    1600, 2200, Qt.KeepAspectRatio, Qt.SmoothTransformation
+                ).save(str(self.lib.folder(book) / "cover.jpg"), "JPG", 92)
+        self.select(book)
         self.notify(f"已导入 {len(chs)} 章。原文件保持不变。")
 
     def dragEnterEvent(self, e):
@@ -1223,27 +1717,32 @@ class Studio(QMainWindow):
                 self.notify("导出中断 · " + str(exc))
 
     def start_menu(self):
-        if self.runner.active:
+        if self.production_active():
             self.navigate(3)
             return
         menu = QMenu(self)
         menu.addAction("制作本章    Ctrl+Enter", lambda: self.start("本章"))
-        menu.addAction("制作全书 / 断点续跑", lambda: self.start("全书"))
+        menu.addAction("后台制作全书 / 断点续跑", lambda: self.start("全书"))
         menu.addSeparator()
         menu.addAction("只做分段与读音审计", lambda: self.start("校音"))
         self.popup(menu, self.startbtn)
 
     def start(self, mode, jid=None):
-        if self.runner.active:
+        if self.production_active():
             self.navigate(3)
             return
         self.commit()
-        issues = self.lib.problems(self.project, mode != "校音")
+        issues = self.lib.problems(self.project, False)
         if issues:
             self.notify(" · ".join(issues))
-            if any("Python" in i or "模型" in i or "FFmpeg" in i for i in issues):
-                self.settings()
             return
+        if mode != "校音":
+            if not self.ensure_environment() or self.production_active():
+                return
+            issues = self.lib.problems(self.project)
+            if issues:
+                self.notify(" · ".join(issues))
+                return
         selected = (
             [self.index + 1]
             if mode in ("本章", "重录")
@@ -1263,9 +1762,27 @@ class Studio(QMainWindow):
         if self.voice:
             self.preview(self.voice, False)
         self.log.clear()
+        self.tail_stamp = None
+        self.result_folder.hide()
+        if mode == "全书":
+            try:
+                self.launching = True
+                self.batch_process = monitor.launch(self.lib, self.project)
+            except (OSError, ValueError, RuntimeError) as exc:
+                self.launching = False
+                self.notify("无法启动 · " + str(exc))
+                return
+            self.job_status.setText("后台任务正在启动，关闭窗口后仍会继续。")
+            self.navigate(3)
+            self.await_worker(0)
+            return
+        self.report.hide()
+        self.detail_btn.hide()
+        self.log.show()
         self.job_title.setText(
             f"{self.project['title']}    /    {mode}    ·    {len(selected)} 章"
         )
+        self.cancel.setText("  停止任务")
         self.cancel.show()
         self.startbtn.setText("  制作中")
         self.phase = "准备"
@@ -1279,6 +1796,16 @@ class Studio(QMainWindow):
             return
         self.navigate(3)
         self.ticker.start()
+
+    def await_worker(self, n):
+        self.refresh()
+        if not self.launching:
+            self.history_rows()
+        elif self.batch_process.poll() is not None or n >= 80:
+            self.launching = False
+            self.job_status.setText("后台任务未就绪，请查看工作目录的 worker.log")
+        else:
+            QTimer.singleShot(250, lambda: self.await_worker(n + 1))
 
     def staged(self, name):
         self.phase = name
@@ -1317,6 +1844,18 @@ class Studio(QMainWindow):
         self.history.addStretch()
 
     def stop(self):
+        if self.external:
+            if (
+                QMessageBox.question(
+                    self,
+                    "暂停后台制作",
+                    "已完成的片段会保留。再次选择后台制作全书即可续跑。",
+                )
+                == QMessageBox.Yes
+            ):
+                if monitor.request_stop(self.lib.home, self.external):
+                    self.job_status.setText("正在暂停制作…")
+            return
         if (
             QMessageBox.question(
                 self,
@@ -1347,6 +1886,21 @@ class Studio(QMainWindow):
         self.notify(msg)
 
     def closeEvent(self, e):
+        env = self.environment
+        if env.job and env.mode == "install":
+            e.ignore()
+            if (
+                not env.job.stopped.is_set()
+                and QMessageBox.question(
+                    self,
+                    "环境正在安装",
+                    "关闭客户端将停止安装，已下载的模型进度会保留。确定退出吗？",
+                )
+                == QMessageBox.Yes
+            ):
+                env.finished.connect(self.close)
+                env.cancel()
+            return
         if self.runner.active:
             e.ignore()
             self.navigate(3)

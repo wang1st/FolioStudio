@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
 import tempfile
 from pathlib import Path
 
 from assemble import run_ffmpeg
 from pipeline.assemble_book import safe_name
 from pipeline.config import Book
-from pipeline.records import append_log, latest_records
+from pipeline.records import append_log, latest_records, replace_file
 
 
 def _stamp(path):
@@ -71,7 +70,7 @@ def tag_chapters(book: Book, chapters: list[int] | None = None,
         with tempfile.TemporaryDirectory(dir=dest) as folder:
             tmp = Path(folder) / "tagged.mp3"
             run_ffmpeg(*cmd, str(tmp))
-            os.replace(tmp, src)
+            replace_file(tmp, src)
         book.out.mkdir(parents=True, exist_ok=True)
         with append_log(book.out / "tags.jsonl") as receipts:
             receipts.write(json.dumps(dict(id=str(n), mp3=_stamp(src), cover=_stamp(cover))) + "\n")

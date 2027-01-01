@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from pipeline.chunk import CJK as CJK, TAG, cjk_count as cjk_count, split_near_middle, spoken_count
-from pipeline.records import append_log, indexed_items, latest_records
+from pipeline.records import append_log, indexed_items, latest_records, replace_file
 from pipeline.asr_text import CPS as CPS, expected_dur
 from pipeline.pitch import f0_med
 
@@ -331,7 +331,7 @@ def _run_jobs(args, tts, todo, caches, f0s, default_voice,
             wav = trim_tail(wav, sr)
             path = os.path.join(parts, jid + ".wav")
             sf.write(path + ".tmp", wav, sr, format="WAV", subtype="PCM_16")
-            os.replace(path + ".tmp", path)
+            replace_file(path + ".tmp", path)
             dur = len(wav) / sr
             total += dur
             rec = build_record(job, args, sr, dur, f0, meta, voice)

@@ -74,4 +74,12 @@ def apply(text, mode="voxcpm", *, hits=None, env=os.environ, matches=None):
                 hits[word] += 1
             break
     out.append(text[end:])
-    return "".join(out)
+    # Table cells like "，(甲)，" can be swallowed as stage directions.
+    # Preserve the word and both boundaries. Match after recording raw offsets.
+    spoken = re.sub(r"(?<=，)(?:（([一-鿿])）|\(([一-鿿])\))，",
+                    lambda m: (m[1] or m[2]) + "；", "".join(out))
+    # A trailing parenthesized citation may sound like a stage direction.
+    # Keep every word and attach the source to the preceding sentence.
+    return re.sub(r"。（([^（）《》。！？\n]{0,20})《([^《》（）\n]{1,80})》）。?$",
+                  lambda m: "；" + (m[1] + "，" if m[1] else "")
+                  + m[2].replace("·", "，") + "。", spoken)

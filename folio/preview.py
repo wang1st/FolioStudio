@@ -2,7 +2,10 @@
 
 import re
 import sys
-from .core import ENGINE, save
+from collections import Counter
+from functools import lru_cache
+from pathlib import Path
+from .core import ENGINE, read, save
 
 sys.path.insert(0, str(ENGINE))
 try:
@@ -10,6 +13,40 @@ try:
     from pipeline.chunk import chunk_text
 finally:
     sys.path.pop(0)
+
+
+@lru_cache(maxsize=2)
+def _individual_tokens(path, stamp):
+    data = read(path)
+    tokens = data["model"]["vocab"]
+    if not isinstance(tokens, dict) or not tokens:
+        return None
+    return frozenset(t for t in tokens if len(t) == 1) | {
+        row["content"] for row in data.get("added_tokens", [])
+    }
+
+
+def listen_candidates(model, spoken):
+    """Unannotated characters without their own token merit a listen, not a QA failure."""
+    if not model:
+        return {}
+    try:
+        path = Path(model) / "tokenizer.json"
+        st = path.stat()
+        if not path.is_file() or st.st_size > 64 * 1024**2:
+            return {}
+        known = _individual_tokens(path, (st.st_size, st.st_mtime_ns))
+    except (OSError, KeyError, TypeError, ValueError):
+        return {}
+    if not known:
+        return {}
+    return Counter(
+        ch
+        for ch in re.findall(
+            r"[\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af]", spoken
+        )
+        if ch not in known
+    )
 
 
 def annotate(lib, project, original):
@@ -35,4 +72,13 @@ def annotate(lib, project, original):
                 syllables = " ".join(re.findall(r"\{([^}]+)\}", raw))
                 if syllables:
                     marks.append((index + pos, word, syllables))
+    if project.get("reading_profile"):
+        from .reading import narration_text
+
+        copy = narration_text(project, original)
+        pieces = [
+            pron_layer.apply(chunk, env=env)
+            for para in re.split(r"\n\s*\n", copy)
+            for chunk in chunk_text(para)
+        ]
     return "\n\n".join(pieces), marks

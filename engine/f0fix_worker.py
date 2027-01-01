@@ -9,7 +9,18 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from pipeline.records import iter_items, latest_records
+from pipeline.records import append_log, iter_items, latest_records, replace_file
+
+
+def previous_takes(cur, logged):
+    """QA drops the manifest row. Advance past old seeds without replaying
+    a pitch-correct take whose words may have failed QA.
+    """
+    if "f0fix" in cur or not cur.get("qa_retry"):
+        return cur.get("f0fix", {})
+    old = logged.get("chosen") or {}
+    return {"next_k": max([old.get("next_k", 0)] +
+                          [t["k"] + 1 for t in old.get("takes", [])])}
 
 
 def take_order(previous, target, tol, count):
@@ -28,13 +39,13 @@ def save_chunk(man_path, man, rec, audio, sr):
     wav = os.path.join(os.path.dirname(man_path), "parts", jid + ".wav")
     if audio is not None:
         sf.write(wav + ".tmp", audio, sr, format="WAV", subtype="PCM_16")
+    # Open for append before publishing the new take. A UI reader may have
+    # the manifest open, preventing atomic replacement of the whole log.
+    with append_log(man_path) as f:
+        if audio is not None:
+            replace_file(wav + ".tmp", wav)
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     man[jid] = rec
-    with open(man_path + ".tmp", "w", encoding="utf-8") as f:
-        for row in man.values():
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
-    if audio is not None:
-        os.replace(wav + ".tmp", wav)
-    os.replace(man_path + ".tmp", man_path)
 
 
 def main() -> int:
@@ -73,7 +84,7 @@ def main() -> int:
     selected = set(ids)
     texts = {jid: item["text"] for jid, _, item in iter_items(chapters) if jid in selected}
     man_path = os.path.join(args.out, "manifest.jsonl")
-    # Rewriting compacts the log. Save the exact broken rows before doing so.
+    # Preserve the original broken rows separately for inspection.
     damaged = []
     man = latest_records(Path(man_path), damaged=damaged)
     if damaged:
@@ -103,10 +114,11 @@ def main() -> int:
     print(f"model ready {time.time()-t0:.1f}s target={args.target} "
           f"takes={args.takes} ids={len(ids)}", flush=True)
 
+    logged = latest_records(Path(args.log))
     for n, jid in enumerate(ids, 1):
         text = texts[jid]
         cur = man[jid]
-        prev = cur.get("f0fix", {})
+        prev = previous_takes(cur, logged.get(jid, {}))
         takes, chosen = [], None
         seed_base = int(jid.replace("_", "")) % 1000003
         order = take_order(prev, args.target, args.tol, args.takes)
@@ -135,7 +147,7 @@ def main() -> int:
                         "next_k": max([prev.get("next_k", 0), k + 1] +
                                       [t["k"] + 1 for t in prev.get("takes", [])])}
         save_chunk(man_path, man, rec, a if chosen else None, sr)
-        with open(args.log, "a", encoding="utf-8") as log:
+        with append_log(args.log) as log:
             log.write(json.dumps({"id": jid, "chosen": rec["f0fix"]},
                                  ensure_ascii=False) + "\n")
         print(f"[{n}/{len(ids)}] {jid} f0 {cur.get('f0')} -> {rec['f0']} "

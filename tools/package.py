@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 from importlib import metadata
 import json
@@ -17,7 +18,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.0.0"
+VERSION = "1.2.0"
 APP = "FolioStudio"
 AUDIO = {
     "yuanshan": "79ea08f79d5280219fbb7c3d451b6c5215b6bd89848e6a6518b925dce12d07bd",
@@ -58,6 +59,21 @@ def app_data(root: Path):
     return [(str(root / p), p.parent.as_posix()) for p in items]
 
 
+def bootstrap_files():
+    """Only redistribute these three wheel entries, verified against RECORD."""
+    dist = metadata.distribution("uv")
+    if dist.version != "0.9.18":
+        raise RuntimeError("Install uv==0.9.18 in the desktop build environment")
+    binary = "uv.exe" if os.name == "nt" else "uv"
+    for name in (binary, "LICENSE-APACHE", "LICENSE-MIT"):
+        entry, = [f for f in dist.files or [] if f.name == name]
+        path = Path(dist.locate_file(entry))
+        checksum = base64.urlsafe_b64encode(bytes.fromhex(digest(path))).decode().rstrip("=")
+        if not entry.hash or entry.hash.mode != "sha256" or entry.hash.value != checksum:
+            raise RuntimeError(f"Unverified uv wheel entry: {name}")
+        yield path, Path("tools", name) if name == binary else Path("licenses", "uv-" + name)
+
+
 def notices(folder: Path):
     shutil.copy2(ROOT / "THIRD_PARTY.md", folder)
     shutil.copy2(ROOT / "README.md", folder)
@@ -71,7 +87,10 @@ def notices(folder: Path):
         shutil.copy2(ROOT / "LICENSE", folder)
     dest = folder / "licenses"
     dest.mkdir()
-    versions = [f"Python {platform.python_version()}"]
+    (folder / "tools").mkdir()
+    for source, target in bootstrap_files():
+        shutil.copy2(source, folder / target)
+    versions = [f"Python {platform.python_version()}", f"uv {metadata.version('uv')}"]
     for name in ("pypdf", "defusedxml", "pyinstaller", "PySide6-Essentials", "PySide6-Addons", "shiboken6"):
         dist = metadata.distribution(name)
         versions.append(f"{name} {dist.version}")
@@ -107,6 +126,16 @@ def verify(folder: Path):
     else:
         exe = folder / (APP + (".exe" if os.name == "nt" else ""))
         data = folder / "_internal"
+    for source, target in bootstrap_files():
+        if digest(folder / target) != digest(source):
+            raise RuntimeError(f"Damaged runtime bootstrap: {target}")
+        if target.parent.name == "tools":
+            result = subprocess.check_output([str(folder / target), "--version"], timeout=15)
+            if not result.startswith(b"uv 0.9.18 "):
+                raise RuntimeError("Cannot run bundled uv")
+    for name in ("requirements.txt", "requirements-base.txt"):
+        if digest(folder / "engine" / name) != digest(ROOT / "engine" / name):
+            raise RuntimeError("Damaged engine requirements")
     for src, target in app_data(ROOT):
         item = Path(src)
         if digest(item) != digest(data / target / item.name):
@@ -120,9 +149,18 @@ def verify(folder: Path):
             raise RuntimeError(f"Unexpected UI plugin: {p.name}")
         if p.is_symlink() and not p.resolve(strict=True).is_relative_to(folder.resolve()):
             raise RuntimeError(f"External link in package: {p.name}")
-        if p.suffix.lower() in (".wav", ".mp3", ".flac", ".m4a", ".ogg", ".safetensors", ".pth"):
-            if not p.resolve().is_relative_to((data / "folio/voices").resolve()):
-                raise RuntimeError(f"Unexpected audio or model file: {p.name}")
+        relative = p.relative_to(folder)
+        if set(part.lower() for part in relative.parts) & {
+            "foliodata", "projects", "runs", "preferences.json", "production.json", "workspace.txt",
+        } or p.suffix.lower() in {
+            ".mp3", ".flac", ".m4a", ".m4b", ".aac", ".opus", ".ogg", ".m3u8", ".safetensors",
+            ".pth", ".pt", ".epub", ".pdf", ".docx", ".jsonl", ".log",
+        }:
+            raise RuntimeError(f"Unexpected user data or media: {relative}")
+        if p.suffix.lower() == ".wav" and p.resolve() not in {
+            (data / "folio/voices" / slug / "ref.wav").resolve() for slug in AUDIO
+        }:
+            raise RuntimeError(f"Unexpected recording: {relative}")
     with tempfile.TemporaryDirectory(prefix="folio-selftest-") as tmp:
         env = dict(os.environ, FOLIO_HOME=tmp, QT_QPA_PLATFORM="offscreen", HF_HUB_OFFLINE="1")
         for k in ("PYTHONPATH", "QT_PLUGIN_PATH", "QML2_IMPORT_PATH"):
@@ -155,7 +193,8 @@ def main():
     build, dist = args.build.resolve(), args.dist.resolve()
     for d in (build, dist):
         d.mkdir(parents=True, exist_ok=True)
-    machine = platform.machine() or sysconfig.get_platform().rsplit("-", 1)[-1]
+    machine = (platform.machine().strip() or os.environ.get("PROCESSOR_ARCHITECTURE")
+               or sysconfig.get_platform().rsplit("-", 1)[-1] or "unknown")
     arch = machine.lower().replace("amd64", "x86_64").replace("aarch64", "arm64")
     ext = ".zip" if os.name == "nt" else ".tar.gz"
     name = f"{APP}-{VERSION}-{PLATFORM[sys.platform]}-{arch}{ext}"

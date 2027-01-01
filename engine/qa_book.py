@@ -110,6 +110,35 @@ def score(job, asr, dur, args):
     }
 
 
+def reviewed_homophones(row, job, review):
+    """Only acknowledge a listened-to, exact clip. Preserve raw ASR and flags.
+
+    Review cannot clear omissions, ambiguous length or any timing failure.
+    A new recording, transcript, source or QA version needs a new review.
+    """
+    if not review or row.get("flags") != ["ratio"] or not row.get("qa_key"):
+        return row
+    if (row["qa_key"] != job.get("qa_key") or row["qa_key"] != review.get("qa_key")
+            or row["id"] != review.get("id") or not row.get("asr")
+            or row["asr"] != review.get("asr") or job["text"] != review.get("text")
+            or review.get("listened") is not True or not review.get("reason")):
+        return row
+    left, right = norm(job["text"]), norm(row["asr"])
+    if not 2 <= len(left) == len(right) <= 12 or not row.get("tail_hit") or row.get("cov") != 1:
+        return row
+    try:
+        from pypinyin import lazy_pinyin, Style
+    except ImportError:
+        return row
+    def syllables(text):
+        return lazy_pinyin(text, style=Style.TONE3, neutral_tone_with_five=True, errors=list)
+    lhs, rhs = syllables(left), syllables(right)
+    if len(lhs) != len(left) or lhs != rhs or not all(p[-1:] in "12345" and p for p in lhs):
+        return row
+    return dict(row, raw_flags=row["flags"], flags=[], reviewed=dict(
+        reason=review["reason"], syllables=lhs, listened=True))
+
+
 def check_jobs(jobs, args):
     """Load Whisper only on the first real miss and reuse it across chapters."""
     model = None
@@ -186,11 +215,15 @@ def main() -> None:
               if k in valid and {"chapter", "flags", "cov"} <= v.keys()}
     parts = str(out / "parts")
     pending = []
+    reviews = latest_records(out / "listened.jsonl")
+    selected_jobs = {job["id"]: job for job in jobs}
     for job in jobs:
         jid = job["id"]
         job["path"] = os.path.join(parts, jid + ".wav")
         key = job["qa_key"] = qa_key(job, job["path"], args)
-        if args.redo or not key or latest.get(jid, {}).get("qa_key") != key:
+        prior = latest.get(jid, {})
+        if (args.redo or not key or prior.get("qa_key") != key or prior.get("reviewed")
+                or (prior.get("flags") and jid in reviews)):
             pending.append(job)
     print(f"qa jobs={len(pending)} already={len(jobs)-len(pending)}", flush=True)
 
@@ -199,6 +232,9 @@ def main() -> None:
     with append_log(qa_path) as qa:
         for k, row in enumerate(check_jobs(pending, args), 1):
             jid = row["id"]
+            row = reviewed_homophones(row, selected_jobs[jid], reviews.get(jid))
+            if row.get("reviewed"):
+                print(f"  LISTENED {jid} original flags={row['raw_flags']} transcript={row['asr']}")
             qa.write(json.dumps(row, ensure_ascii=False) + "\n")
             latest[jid] = row
             if row["flags"]:

@@ -4,6 +4,8 @@ This distribution includes free software. The authors and contributors of each c
 
 ## Desktop runtime
 
+- **[uv 0.9.18](https://github.com/astral-sh/uv/tree/0.9.18)** by Astral and contributors. MIT or Apache-2.0. See licenses/uv-LICENSE-MIT and licenses/uv-LICENSE-APACHE. The standalone executable prepares local environments on request.
+
 - **Python** © Python Software Foundation and contributors. Python Software Foundation License Agreement and bundled notices in licenses/Python.txt. [CPython source](https://github.com/python/cpython/releases).
 - **PySide6 Essentials, PySide6 Addons and Shiboken6 6.9.1**, © The Qt Company Ltd. and contributors. The distributed bindings and supporting shared libraries use the GNU LGPL version 3 option. [Python binding licenses](https://doc.qt.io/qtforpython-6/licenses.html) and [binding source](https://code.qt.io/cgit/pyside/pyside-setup.git/tree/?h=v6.9.1).
 - **Qt 6.9.1**, © The Qt Company Ltd. and contributors. The application loads shared Qt libraries for desktop drawing, windows, SVG icons and multimedia. This build uses the LGPLv3 option. See [Qt licenses](https://doc.qt.io/archives/qt-6.9/licensing.html), [third-party attributions](https://doc.qt.io/archives/qt-6.9/licenses-used-in-qt.html) and [Qt 6.9.1 source archives](https://download.qt.io/archive/qt/6.9/6.9.1/submodules/).

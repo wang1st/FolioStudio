@@ -4,6 +4,19 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import time
+
+
+def replace_file(source, destination):
+    """Wait for short-lived Windows file readers without truncating either file."""
+    for delay in (.05, .1, .2, .4, .8, 1.6):
+        try:
+            return os.replace(source, destination)
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
+    os.replace(source, destination)
 
 
 def indexed_items(chapter):
@@ -58,6 +71,6 @@ def write_text(path: Path, content: str) -> None:
         temp = Path(stream.name)
         stream.write(content)
     try:
-        os.replace(temp, path)
+        replace_file(temp, path)
     finally:
         temp.unlink(missing_ok=True)

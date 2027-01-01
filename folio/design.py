@@ -176,8 +176,16 @@ def line(vertical=False):
 class Cover(QWidget):
     """An original landscape drawn at the screen's native resolution."""
 
-    def __init__(self, title, width=78):
+    def __init__(self, title, width=78, image=None):
         super().__init__()
+        self.art = QPixmap(str(image)) if image and image.is_file() else QPixmap()
+        if not self.art.isNull():
+            self.art = self.art.scaled(
+                width * 2,
+                int(width * 2.76),
+                Qt.IgnoreAspectRatio,
+                Qt.SmoothTransformation,
+            )
         self.title = title
         self.setFixedSize(width, int(width * 1.38))
 
@@ -188,6 +196,11 @@ class Cover(QWidget):
         shape = QPainterPath()
         shape.addRoundedRect(QRectF(0, 0, 100, 138), 6, 6)
         p.setClipPath(shape)
+        if not self.art.isNull():
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.drawPixmap(0, 0, 100, 138, self.art)
+            p.end()
+            return
         p.setPen(Qt.NoPen)
         grad = QLinearGradient(0, 0, 0, 138)
         for stop, c in [

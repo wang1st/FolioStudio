@@ -2,17 +2,16 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import time
 
 from pipeline.config import Book, WORK
 
 import numpy as np
-from pipeline.pitch import measure_file
+from pipeline.pitch import PITCH_VERSION, measure_file
 
 from pipeline.assemble_book import assemble_book, chapter_status, manifest_durs
-from pipeline.records import iter_items
+from pipeline.records import iter_items, write_text, replace_file
 from pipeline.tag import tag_chapters
 
 
@@ -36,20 +35,20 @@ def measure(book: Book, ids: list[str] | None = None, cache: bool = True,
         present.add(jid)
         mtime = p.stat().st_mtime_ns
         rec = data.get(jid)
-        if rec and rec.get("mtime") == mtime:
+        if rec and rec.get("mtime") == mtime and rec.get("method") == PITCH_VERSION:
             continue
         todo.append((jid, p, mtime))
     if todo:
         log(f"f0 measure: {len(todo)}/{len(ids) if ids else 'all'} parts")
     for k, (jid, p, mtime) in enumerate(todo, 1):
         hz, duration = measure_file(p)
-        data[jid] = {"f0": hz, "dur": round(duration, 3), "mtime": mtime}
+        data[jid] = {"f0": hz, "dur": round(duration, 3), "mtime": mtime, "method": PITCH_VERSION}
         if k % 100 == 0:
             log(f"  measured {k}/{len(todo)}")
     if cache and todo:
         tmp = idx_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data), encoding="utf-8")
-        os.replace(tmp, idx_path)
+        replace_file(tmp, idx_path)
     return {k: v for k, v in data.items() if k in present}
 
 
@@ -104,7 +103,8 @@ def fix_book(book: Book, chapters: list[int] | None = None, tol: float = 0.08,
     med = book_median(measured, min_dur=min_dur)
     bad = outliers(measured, med, tol=tol, min_dur=min_dur)
     log(f"f0 median={med:.1f}Hz outliers={len(bad)} (tol={tol:.0%})")
-    report = {"target": round(med, 2), "tol": tol, "takes": takes,
+    report = {"chapters": [ch["index"] for ch in selected], "method": PITCH_VERSION,
+              "target": round(med, 2), "tol": tol, "takes": takes,
               "parts": len(measured), "outliers": bad, "fixed": [],
               "reassembled": []}
     if not ids or len(measured) != len(ids):
@@ -147,8 +147,10 @@ def fix_book(book: Book, chapters: list[int] | None = None, tol: float = 0.08,
                 raise RuntimeError("Missing MP3 after pitch check")
             report["reassembled"] = by_ch
     report["ts"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    (book.out / "f0fix.json").write_text(
-        json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    encoded = json.dumps(report, ensure_ascii=False, indent=1)
+    write_text(book.out / "f0fix.json", encoded)
+    if len(selected) == 1:
+        write_text(book.out / f"f0fix-{selected[0]['index']:02d}.json", encoded)
     log(f"f0fix done: fixed={len(report['fixed'])} residual={len(residual)} "
         f"reassembled={report['reassembled']}")
     return report

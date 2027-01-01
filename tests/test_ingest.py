@@ -11,7 +11,7 @@ from pypdf import PdfWriter
 from pypdf.annotations import Link
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from folio.ingest import read_source
+from folio.ingest import read_preview, read_source
 
 
 class SourceTests(unittest.TestCase):
@@ -80,6 +80,77 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(title, "秋日")
         self.assertEqual(chapters[0], {"title": "开篇", "text": "开篇\n\n清风来。"})
         self.assertEqual(chapters[1]["text"], "落叶。")
+
+    def test_preview_page_classification_retains_optional_chapters(self):
+        titles = ["目 录", "再版序", "第一章", "结语", "附 录", "附录", "参考文献", "致谢", "后记", "版权页"]
+        headings = ["目录", "再版序", "上山", "结语", "附 录", "二、年表", "参考文献", "致谢", "后记", "版权页"]
+        manifest = "".join(
+            f'<item id="c{i}" media-type="application/xhtml+xml" href="{i}.html"/>'
+            for i in range(len(titles))
+        )
+        spine = "".join(f'<itemref idref="c{i}"/>' for i in range(len(titles)))
+        files = {
+            "META-INF/container.xml": '<container><rootfile full-path="package.opf"/></container>',
+            "package.opf": f"""<package xmlns:dc="urn:dc">
+                <metadata><dc:title>山路</dc:title><dc:creator>佚名</dc:creator></metadata>
+                <manifest>{manifest}</manifest><spine>{spine}</spine></package>""",
+        }
+        for i, (title, heading) in enumerate(zip(titles, headings)):
+            files[f"{i}.html"] = f"""<html><head><title>{title}</title></head>
+                <body><h2>{heading}</h2><p>晨雾。</p></body></html>"""
+        path = self.archive("册.epub", files)
+        title, rows, meta = read_preview(path)
+        self.assertEqual((title, rows), read_source(path))
+        self.assertEqual((title, meta["author"]), ("山路", "佚名"))
+        self.assertEqual(meta["kinds"], [
+            "目录", "序言", "正文", "正文", "附录", "附录", "参考文献", "致谢", "后记", "版权"
+        ])
+        self.assertEqual([r["title"] for r, pick in zip(rows, meta["selected"]) if pick], ["上山", "结语"])
+
+    def test_epub_inline_roles_and_figure_controls(self):
+        path = self.epub(body="""<html xmlns:epub="http://www.idpf.org/2007/ops"><body>
+            <nav><h1>目录</h1></nav><h2>春</h2>
+            <p>原<sup>2</sup>文（2025年）<a epub:type="noteref" href="#n">[1]</a>。
+            <span role="doc-pagebreak">32</span>末字。</p>
+            <div class="image1"><img src="pic.jpg"/><div><p>照片说明</p></div></div>
+            <div class="image"><p>没有插图的普通段落。</p></div>
+            <figure><img src="pic.jpg"/><figcaption>第二张</figcaption></figure>
+            <aside id="n" epub:type="footnote">脚注</aside>
+            <div class="advertisement">广告</div></body></html>""")
+        _, rows, meta = read_preview(path)
+        self.assertEqual(rows[0]["title"], "春")
+        self.assertEqual(rows[0]["text"].replace("\n", ""), "春原2文（2025年）。末字。没有插图的普通段落。")
+        self.assertEqual(meta["omitted"], {"导航": 1, "图注": 2, "注释": 2, "页码": 1, "广告": 1})
+        self.assertEqual(meta["omitted_by_chapter"], [meta["omitted"], {}])
+        _, extra, _ = read_preview(path, include_figures=True, include_notes=True)
+        for word in ("照片说明", "第二张", "[1]", "脚注"):
+            self.assertIn(word, extra[0]["text"])
+        self.assertNotIn("广告", extra[0]["text"])
+
+    def test_epub_table_cells_and_diagram_lines(self):
+        path = self.epub(body="""<html><body>
+          <table><caption>年表</caption>
+          <tr><th>年代</th><th>地点</th></tr>
+          <tr><td>前12年</td><td>中<em>原</em>（今）</td></tr>
+          <tr><td>｜</td><td>↓？</td></tr>
+          <tr><td>□</td><td>甲</td></tr></table></body></html>""")
+        _, chapters = read_source(path)
+        self.assertEqual(chapters[0]["text"], "年表\n\n年代　地点\n\n前12年　中原（今）\n\n□　甲")
+
+    def test_epub_omitted_element_cannot_hide_external_link(self):
+        path = self.epub(body="""<html><body><p>正文。</p>
+            <figcaption><a href="https://example.invalid">说明</a></figcaption></body></html>""")
+        with self.assertRaises(ValueError):
+            read_preview(path)
+
+    def test_text_preview_has_default_metadata(self):
+        path = self.root / "文.txt"
+        path.write_text("原文。", "utf8")
+        _, rows, meta = read_preview(path)
+        self.assertEqual(rows, read_source(path)[1])
+        self.assertEqual(meta["selected"], [True])
+        self.assertEqual(meta["omitted_by_chapter"], [{}])
+        self.assertEqual(meta["author"], "")
 
     def test_archive_safety(self):
         for href in ("https://example.invalid", "../../test", "%2e%2e/%2e%2e/secret"):

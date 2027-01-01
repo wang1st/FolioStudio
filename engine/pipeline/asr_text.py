@@ -36,7 +36,12 @@ def _cardinal(n):
 
 def _spoken_number(m):
     digits = m["whole"].replace(",", "")
-    year = len(digits) == 4 and m.string.startswith("年", m.end())
+    follows_era = m.string[:m.start()].endswith(("前", "公元"))
+    finishes_year = m.string.startswith("年", m.end())
+    starts_span = re.match(r"[至－—–~～-]前?[0-9]{2,4}年",m.string[m.end():])
+    year = (len(digits) == 4 or (follows_era and 2 <= len(digits) <= 3)) and (
+        finishes_year or starts_span
+    )
     if year or digits.startswith("0") or len(digits) > 12:
         result = digits.translate(_TABLE)
     else:
@@ -46,6 +51,14 @@ def _spoken_number(m):
     if m["frac"]:
         result += "点" + m["frac"].translate(_TABLE)
     return ("百分之" if m["percent"] else "") + result
+
+
+def expand_numbers(s):
+    """Expand quantities and years without touching tone tags."""
+    if "{" not in s:
+        return _NUM.sub(_spoken_number, s)
+    return "".join(part if TAG.fullmatch(part) else _NUM.sub(_spoken_number, part)
+                   for part in re.split(f"({TAG.pattern})",s))
 
 
 def norm(s):
@@ -62,7 +75,7 @@ def norm(s):
             return "" if inline and not encoded else "\ufffd"
 
         s = TAG.sub(replacement, s)
-    expanded = _NUM.sub(_spoken_number, s)
+    expanded = expand_numbers(s)
     expanded = re.sub("两(?=[百千万亿])", "二", expanded)
     if tagged:
         return "".join(re.findall(r"[\u4e00-\u9fff\ufffd]", expanded))

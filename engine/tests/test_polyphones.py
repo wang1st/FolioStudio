@@ -20,12 +20,27 @@ class Readings(unittest.TestCase):
         ctx.start()
         self.addCleanup(ctx.stop)
 
+    def test_single_cell_keeps_its_character_and_mark_positions(self):
+        for punctuation in ("（弟）", "(弟)"):
+            hits = []
+            text = f"甲，{punctuation}，长大。"
+            spoken = pron_layer.apply(text, matches=hits)
+            self.assertEqual(spoken, "甲，弟；{zhang3}{da4}。")
+            self.assertEqual(hits[0][:2], (text.index("长大"), "长大"))
+        self.assertEqual(pron_layer.apply("（二）父母（兄弟），其余。"), "（二）父母（兄弟），其余。")
+
     def test_context_wins_without_cascading(self):
         self.assertEqual(pron_layer.apply("长大，长大衣。"), "{zhang3}{da4}，{chang2}{da4}{yi1}。")
         self.assertEqual(pron_layer.apply("供养、提供养分"),
                          "{gong4}{yang3}、{ti2}{gong1}{yang3}{fen4}")
         self.assertIn("{cheng2}{le5}", pron_layer.apply("成了无止境的挣扎"))
         self.assertIn("{wei4}{le5}", pron_layer.apply("为了达到目标"))
+
+    def test_terminal_citation_remains_audible_without_touching_body_notes(self):
+        self.assertEqual(pron_layer.apply("甲。（古本《乙》）"), "甲；古本，乙。")
+        self.assertEqual(pron_layer.apply("甲。（《乙·丙》）。"), "甲；乙，丙。")
+        for plain in ("古本《乙》", "甲。（乙）", "甲。（《乙》）丙。"):
+            self.assertEqual(pron_layer.apply(plain), plain)
 
     def test_cross_word_false_positives(self):
         self.assertEqual(pron_layer.apply("三处在施工，看守门员，台上当主持人。"),

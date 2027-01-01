@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from itertools import groupby
 import json
 import shutil
 import subprocess
@@ -11,7 +12,7 @@ import time
 from pipeline import qa
 from pipeline.assemble_book import assemble_book, chapter_status
 from pipeline.config import Book, WORK
-from pipeline.records import latest_records
+from pipeline.records import latest_records, write_text, replace_file
 from pipeline.tag import pending_tags, tag_chapters
 
 
@@ -112,7 +113,7 @@ def drop_chunks(book: Book, ids: set[str], log=print) -> None:
                     row = None
                 if not isinstance(row, dict) or row.get("id") not in ids:
                     target.write(line)
-        tmp.replace(man)
+        replace_file(tmp, man)
     backup = book.out / "qa_rejected"
     backup.mkdir(exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -132,14 +133,42 @@ def run_all(book: Book, chapters: list[int] | None = None,
     pending = set(order)
     if not order or not pending.issubset({c["index"] for c in book.chapters()}):
         raise ValueError("No matching chapter(s)")
+    # Keep cursors outside the manifest: QA removes rejected rows before synthesis.
+    cursor = book.out / "retry_state.json"
+    state = json.loads(cursor.read_text("utf-8")) if cursor.exists() else {}
+    synthesis = state.setdefault("synth", {})
+    rejected = state.setdefault("qa", {})
+
+    def retry_for(ch):
+        row = synthesis.get(str(ch), {})
+        return row["index"] if row.get("pending") else 0
+
+    def checkpoint(chapters, *, failed):
+        # Negative indices leave 0 and QA's 1, 2, ... intact. Each synthesis
+        # attempt may also try index + 1 and + 2 on generation exceptions.
+        for ch in chapters:
+            if failed:
+                row = synthesis.setdefault(str(ch), {})
+                row.update(index=row.get("index", 0) - 3, pending=True)
+            elif retry_for(ch):
+                synthesis[str(ch)]["pending"] = False
+        if synthesis:
+            write_text(cursor, json.dumps(state))
+
     # Even if a previous MP3 exists, let synth validate text, voice, settings
     # and pronunciation hashes. Cache hits exit before loading VoxCPM2.
-    batches = chapter_batches(book, order)
+    batches = [batch for _, group in groupby(order, retry_for)
+               for batch in chapter_batches(book, list(group))]
     for rnd in range(1, rounds + 1):
         log(f"=== round {rnd}/{rounds} ===")
         for batch in batches:
-            if synth_chapter(book, batch, log=log) == 0:
-                pending.difference_update(batch if isinstance(batch, list) else [batch])
+            selected = batch if isinstance(batch, list) else [batch]
+            retry = retry_for(selected[0])
+            rc = synth_chapter(book, batch, log=log, retry_index=retry)
+            if rc or retry:
+                checkpoint(selected, failed=bool(rc))
+            if rc == 0:
+                pending.difference_update(selected)
         if not pending:
             break
         # Isolate failures on retry. Successful chunks remain cache hits.
@@ -176,11 +205,18 @@ def run_all(book: Book, chapters: list[int] | None = None,
                 by_ch.setdefault(row["chapter"], set()).add(row["id"])
         if not by_ch:
             return 2
+        previous = latest_records(book.out / "manifest.jsonl")
         for ch, ids in sorted(by_ch.items()):
+            # Also resume books created before retry_state.json existed.
+            retry = 1 + max(attempt, max(rejected.get(jid, 0) for jid in ids),
+                            max(previous.get(jid, {}).get("qa_retry", 0) for jid in ids))
+            rejected.update(dict.fromkeys(ids, retry))
+            checkpoint([ch], failed=True)  # Reserve recovery before dropping.
             drop_chunks(book, ids, log=log)
             if synth_chapter(book, ch, ids=sorted(ids), log=log,
-                             retry_index=attempt + 1) != 0:
+                             retry_index=retry) != 0:
                 return 2
+            checkpoint([ch], failed=False)
 
     stale = [s["index"] for s in status(book, order) if not s["mp3"]]
     if stale:

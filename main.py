@@ -8,6 +8,11 @@ import tempfile
 
 def main():
     sys.dont_write_bytecode = True
+    if len(sys.argv) in (4, 5) and sys.argv[1] == "--batch":
+        from folio.batch import Batch
+
+        Batch(*sys.argv[2:]).start()
+        return 0
     if len(sys.argv) == 4 and sys.argv[1] == "--offline-stage":
         from folio.core import ENGINE
 
@@ -39,7 +44,23 @@ def main():
     if not home and getattr(sys, "frozen", False) and portable.is_dir():
         home = portable
     if not home:
-        home = QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)
+        home = Path(
+            QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)
+        )
+        link = home / "workspace.txt"
+        if link.is_file():
+            selected = Path(link.read_text("utf-8-sig").strip())
+            if (
+                not selected.is_absolute()
+                or not (selected / "preferences.json").is_file()
+            ):
+                QMessageBox.warning(
+                    None,
+                    "工作区无法打开",
+                    "上次使用的工作区不在原路径，请检查磁盘连接。\n" + str(selected),
+                )
+                return 2
+            home = selected
     home = Path(home)
     home.mkdir(exist_ok=True, parents=True)
     lock = QLockFile(str(home / "folio.lock"))
@@ -52,6 +73,8 @@ def main():
         return 2
     window = Studio(home)
     window.show()
+    if not verify:
+        window.environment.start()
     if verify:
         app.processEvents()
         assert len(window.lib.voices) == 4
@@ -68,7 +91,9 @@ def main():
         from folio.core import read, exports
 
         render = "--render-test" in sys.argv
-        if render:
+        if "--environment-test" in sys.argv:
+            assert window.environment.check(window), window.environment.report
+        elif render:
             prefs = read(Path(os.environ["FOLIO_HOME"]) / "preferences.json")
             window.lib.prefs.update(
                 {k: v for k, v in prefs.items() if k not in ("last", "local_voices")}

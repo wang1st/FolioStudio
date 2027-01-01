@@ -247,54 +247,171 @@ def _docx(book: ZipFile) -> str:
     return "\n\n".join(paragraphs)
 
 
-def _xhtml(doc) -> str:
-    body = doc.find(".//{*}body")
-    if body is None:
-        raise ValueError("EPUB 章节缺少正文。")
+_HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+_BLOCKS = _HEADINGS | {
+    "p",
+    "li",
+    "div",
+    "section",
+    "tr",
+    "blockquote",
+    "article",
+    "caption",
+    "table",
+}
+_PAGE_KINDS = {
+    "toc": "目录",
+    "cover": "封面",
+    "preface": "序言",
+    "foreword": "序言",
+    "afterword": "后记",
+    "appendix": "附录",
+    "bibliography": "参考文献",
+    "acknowledgments": "致谢",
+    "copyright-page": "版权",
+    "index": "索引",
+    "endnotes": "注释",
+    "footnotes": "注释",
+    "advertisement": "广告",
+}
+_TITLE_KINDS = (
+    (r"目录|目次|contents|tableofcontents", "目录"),
+    (r"封面|扉页|cover", "封面"),
+    (r"版权(?:页|信息|声明)?|图书在版编目.*|copyright", "版权"),
+    (r"序|前言|.{0,12}版序|自序.*|序言.*|foreword|preface", "序言"),
+    (r"附录.*|appendix.*", "附录"),
+    (r"引用文献|参考文献.*|参考书目.*|bibliography", "参考文献"),
+    (r"致谢|鸣谢|acknowledg[e]?ments", "致谢"),
+    (r"后记.*|跋|afterword", "后记"),
+    (r"注释|尾注|脚注|endnotes|footnotes", "注释"),
+    (r"索引|人名索引|index", "索引"),
+    (r"广告|新书推荐|延伸阅读|更多好书|图书推荐", "广告"),
+)
+
+
+def _roles(node):
+    tokens = node.get("{http://www.idpf.org/2007/ops}type", "").lower().split()
+    roles = node.get("role", "").lower().split()
+    return set(tokens) | {role.removeprefix("doc-") for role in roles}
+
+
+def _page_kind(body, heading, title, nav, linear):
+    # Suggestions for the picker only. Never delete a chapter based on its name.
+    roles = _roles(body)
+    for role, kind in _PAGE_KINDS.items():
+        if role in roles:
+            return kind
+    for value in (heading, title):
+        value = re.sub(r"\s+", "", value or "").casefold()
+        for pattern, kind in _TITLE_KINDS:
+            if re.fullmatch(pattern, value):
+                return kind
+    if nav:
+        return "目录"
+    return "正文" if linear else "附页"
+
+
+def _skip(node, tag, figures, notes):
+    """Match structural metadata, not body text or arbitrary superscripts."""
+    if tag in {"script", "style", "iframe", "object", "noscript", "rp", "rt"}:
+        return "排版"
+    roles = _roles(node)
+    classes = node.get("class", "").casefold().split()
+    if tag == "nav" or "navigation" in roles:
+        return "导航"
+    if "pagebreak" in roles:
+        return "页码"
+    if "advertisement" in roles or "advertisement" in classes:
+        return "广告"
+    if not notes and (
+        roles & {"footnote", "footnotes", "endnote", "endnotes", "noteref"}
+        or set(classes) & {"footnote", "endnote", "noteref"}
+    ):
+        return "注释"
+    if not figures:
+        if tag == "figcaption" or set(classes) & {"figcaption", "image-caption"}:
+            return "图注"
+        if (
+            tag == "div"
+            and any(re.fullmatch(r"(?:image|figure)\d*", cls) for cls in classes)
+            and node.find("./{*}img") is not None
+        ):
+            return "图注"
+    return None
+
+
+def _xhtml(body, *, figures, notes):
     parts = []
-    blocks = {
-        "p",
-        "li",
-        "div",
-        "section",
-        "tr",
-        "blockquote",
-        "article",
-        "h1",
-        "h2",
-        "h3",
-        "h4",
-        "h5",
-        "h6",
-    }
+    skipped = {}
+    heading = ""
 
     def visit(node):
+        nonlocal heading
         tag = node.tag.split("}")[-1].lower()
-        if tag in {"script", "style", "iframe", "object", "noscript"}:
+        reason = _skip(node, tag, figures, notes)
+        if reason:
+            if reason != "排版":
+                skipped[reason] = skipped.get(reason, 0) + 1
             return
-        if tag in blocks or tag == "br":
+        if tag in _BLOCKS or tag == "br":
             parts.append("\n")
+        start = len(parts)
         if node.text:
             parts.append(node.text)
         for child in node:
             visit(child)
             if child.tail:
                 parts.append(child.tail)
-        if tag in blocks:
+        if tag in _HEADINGS and not heading:
+            heading = "".join(parts[start:]).strip()
+        if tag in {"td", "th"}:
+            # Separate cells without inventing spoken labels. Exclude cells
+            # consisting solely of the lines and arrows of a layout diagram.
+            cell = "".join(parts[start:]).strip()
+            del parts[start:]
+            if cell and not re.fullmatch(r"[｜|─—↑↓↘↙╲╱\s]+[？?]?", cell):
+                parts.append(cell + "\u3000")
+        if tag in _BLOCKS:
             parts.append("\n")
 
     visit(body)
-    return re.sub(r"\n[ \t\n]*\n", "\n\n", "".join(parts)).strip()
+    lines = (line.strip() for line in "".join(parts).split("\n"))
+    text = re.sub(r"\n{2,}", "\n\n", "\n".join(lines)).strip()
+    return text, heading, skipped
 
 
-def _epub(book: ZipFile, fallback: str):
+def _epub(book: ZipFile, fallback: str, meta, figures, notes):
     container = _xml(book, "META-INF/container.xml")
     package = _archive_path("", container.find(".//{*}rootfile").attrib["full-path"])
     opf = _xml(book, package)
     title = opf.findtext(".//{*}metadata/{*}title") or fallback
+    meta["author"] = (opf.findtext(".//{*}metadata/{*}creator") or "").strip()
     manifest = {
         node.attrib["id"]: node for node in opf.findall(".//{*}manifest/{*}item")
     }
+    # EPUB 2 names a cover item by id. EPUB 3 marks the image directly.
+    cover_ids = {
+        n.get("content")
+        for n in opf.findall(".//{*}metadata/{*}meta")
+        if n.get("name") == "cover"
+    }
+    for key, item in manifest.items():
+        if (
+            key not in cover_ids
+            and "cover-image" not in item.get("properties", "").split()
+        ):
+            continue
+        if item.get("media-type") not in {"image/jpeg", "image/png"}:
+            continue
+        image = _archive_path(package, item.attrib["href"])
+        if (
+            image in book.NameToInfo
+            and book.getinfo(image).file_size <= 8 * 1024 * 1024
+        ):
+            data = book.read(image)
+            if data.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")):
+                meta["cover"] = data
+                break
     chapters = []
     total = chars = 0
     for ref in opf.findall(".//{*}spine/{*}itemref"):
@@ -306,24 +423,29 @@ def _epub(book: ZipFile, fallback: str):
         if total > MAX_EXPANDED:
             raise ValueError(_LARGE)
         doc = _xml(book, name)
-        text = _xhtml(doc)
+        body = doc.find(".//{*}body")
+        if body is None:
+            raise ValueError("EPUB 章节缺少正文。")
+        text, heading, skipped = _xhtml(body, figures=figures, notes=notes)
+        for reason, count in skipped.items():
+            meta["omitted"][reason] = meta["omitted"].get(reason, 0) + count
         if not text:
             continue
         chars += len(text)
         if chars > MAX_CHARS:
             raise ValueError(_LARGE)
-        heading = next(
-            (
-                "".join(node.itertext()).strip()
-                for node in doc.iter()
-                if node.tag.split("}")[-1] in {"h1", "h2", "h3"}
-            ),
-            None,
-        )
-        chapter_title = (
-            heading or doc.findtext(".//{*}title") or f"第 {len(chapters) + 1} 章"
+        page = doc.findtext(".//{*}title")
+        chapter_title = heading or page or f"第 {len(chapters) + 1} 章"
+        kind = _page_kind(
+            body,
+            heading,
+            page,
+            "nav" in item.get("properties", "").split(),
+            ref.get("linear") != "no",
         )
         chapters.append({"title": chapter_title, "text": text})
+        meta["kinds"].append(kind)
+        meta["omitted_by_chapter"].append(skipped)
         if len(chapters) > MAX_CHAPTERS:
             raise ValueError(_LARGE)
     return title, chapters
@@ -365,7 +487,7 @@ def _pdf(data: bytes, title: str):
         raise ValueError("PDF 已损坏或不受支持。") from exc
 
 
-def _read(path: Path):
+def _read(path: Path, meta, figures, notes):
     if path.is_dir():
         return path.name, _folder(path)
     ext = path.suffix.lower()
@@ -380,7 +502,7 @@ def _read(path: Path):
         with ZipFile(io.BytesIO(_bytes(path))) as book:
             _check_zip(book)
             if ext == ".epub":
-                return _epub(book, path.stem)
+                return _epub(book, path.stem, meta, figures, notes)
             return path.stem, [{"title": path.stem, "text": _docx(book)}]
     raise ValueError(
         "请选择 TXT、Markdown、DOCX、文字 PDF、EPUB、书籍 JSON 或文稿文件夹。"
@@ -389,8 +511,17 @@ def _read(path: Path):
 
 def read_source(path: Path) -> tuple[str, list[dict]]:
     """Return a title and ordered chapter dictionaries with only title and text."""
+    title, rows, _ = read_preview(path)
+    return title, rows
+
+
+def read_preview(
+    path: Path, *, include_figures=False, include_notes=False
+) -> tuple[str, list[dict], dict]:
+    """Read once for the chapter picker. Suggestions have the same order as rows."""
+    meta = {"author": "", "omitted": {}, "omitted_by_chapter": [], "kinds": []}
     try:
-        title, rows = _read(_checked(Path(path)))
+        title, rows = _read(_checked(Path(path)), meta, include_figures, include_notes)
         if _INVALID.search(title):
             raise ValueError("书名含无效字符。")
         result = []
@@ -409,7 +540,11 @@ def read_source(path: Path) -> tuple[str, list[dict]]:
             )
         if not result:
             raise ValueError(_EMPTY)
-        return title.strip() or Path(path).stem, result
+        if not meta["kinds"]:
+            meta["kinds"] = ["正文"] * len(result)
+            meta["omitted_by_chapter"] = [{} for _ in result]
+        meta["selected"] = [kind == "正文" for kind in meta["kinds"]]
+        return title.strip() or Path(path).stem, result, meta
     except DefusedXmlException as exc:
         raise ValueError(_UNSAFE) from exc
     except (
